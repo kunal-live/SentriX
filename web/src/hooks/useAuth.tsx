@@ -33,7 +33,7 @@ interface LoginResponse {
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -67,12 +67,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loadMe();
   }, []);
 
-  async function login(email: string, password: string) {
+  async function login(email: string, password: string, totpCode?: string) {
     const response = await publicFetch<LoginResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         email,
         password,
+        ...(totpCode ? { totp_code: totpCode } : {}),
       }),
     });
 

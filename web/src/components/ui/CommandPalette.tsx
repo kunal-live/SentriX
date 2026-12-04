@@ -25,6 +25,9 @@ import {
   Database,
   Globe,
   Shield,
+  HardDrive,
+  FileBarChart,
+  KeyRound,
 } from 'lucide-react';
 
 interface CommandItem {
@@ -99,6 +102,34 @@ export function CommandPalette({
       icon: BellRing,
       action: () => navigate('/alerts'),
       shortcut: 'G A',
+    },
+    {
+      id: 'nav-uptime',
+      title: 'Website & SSL Uptime',
+      category: 'Navigation',
+      icon: Globe,
+      action: () => navigate('/uptime'),
+    },
+    {
+      id: 'nav-forecast',
+      title: 'Disk Full Forecast',
+      category: 'Navigation',
+      icon: HardDrive,
+      action: () => navigate('/forecast'),
+    },
+    {
+      id: 'nav-reports',
+      title: 'Weekly Health Digest',
+      category: 'Navigation',
+      icon: FileBarChart,
+      action: () => navigate('/reports'),
+    },
+    {
+      id: 'nav-account-security',
+      title: 'My Account & Two-Factor Login',
+      category: 'Navigation',
+      icon: KeyRound,
+      action: () => navigate('/account/security'),
     },
     {
       id: 'nav-checks',

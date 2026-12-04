@@ -79,6 +79,25 @@ func EnqueueServerNotification(
 	enqueue(ctx, pool, params.EventType, nil, params.ServerID, params.Severity, payload)
 }
 
+// EnqueueEvent queues any other event (disk forecast, website monitor, weekly
+// digest) for every enabled channel. serverID may be empty. event_type,
+// severity and timestamp are added to the payload.
+func EnqueueEvent(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	eventType string,
+	serverID string,
+	severity string,
+	payload map[string]any,
+) {
+	payload["event_type"] = eventType
+	payload["severity"] = severity
+	if _, ok := payload["timestamp"]; !ok {
+		payload["timestamp"] = time.Now().UTC().Format(time.RFC3339)
+	}
+	enqueue(ctx, pool, eventType, nil, serverID, severity, payload)
+}
+
 func serverName(ctx context.Context, pool *pgxpool.Pool, serverID string) string {
 	var name string
 	if err := pool.QueryRow(ctx, `SELECT name FROM servers WHERE id = $1`, serverID).Scan(&name); err != nil {
@@ -124,13 +143,20 @@ func enqueue(
 		return
 	}
 
+	// Events that aren't about one server (website monitors, the weekly
+	// digest) are stored with a NULL server_id.
+	var serverRef any
+	if serverID != "" {
+		serverRef = serverID
+	}
+
 	count := 0
 	for _, channelID := range channelIDs {
 		_, err := pool.Exec(ctx, `
 			INSERT INTO notification_jobs (
 				channel_id, event_type, alert_rule_id, server_id, severity, payload
 			) VALUES ($1, $2, $3, $4, $5, $6)
-		`, channelID, eventType, ruleID, serverID, severity, payloadJSON)
+		`, channelID, eventType, ruleID, serverRef, severity, payloadJSON)
 		if err != nil {
 			slog.Error("failed to enqueue notification job", "event_type", eventType, "error", err)
 			continue

@@ -582,3 +582,89 @@ void run_checks_cycle(
 
     cJSON_Delete(root);
 }
+
+#define MAX_REPORTED_UNITS 300
+
+void report_services(const char *host, int port, const char *auth_token) {
+    /* Fixed command line, no user input: safe to run through popen(). */
+    FILE *fp = popen(
+        "systemctl list-units --type=service --all --no-legend --plain --no-pager 2>/dev/null",
+        "r"
+    );
+
+    if (!fp) {
+        return;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *units = root ? cJSON_AddArrayToObject(root, "units") : NULL;
+
+    if (!units) {
+        pclose(fp);
+        cJSON_Delete(root);
+        return;
+    }
+
+    char line[1024];
+    int count = 0;
+
+    while (fgets(line, sizeof(line), fp) != NULL && count < MAX_REPORTED_UNITS) {
+        char name[256], load[32], active[32], sub[32];
+        const char *p = line;
+
+        /* Some systemd versions still prefix failed units with a bullet. */
+        while (*p == ' ' || (unsigned char)*p > 0x7f) {
+            p++;
+        }
+
+        if (sscanf(p, "%255s %31s %31s %31s", name, load, active, sub) != 4) {
+            continue;
+        }
+
+        if (strcmp(load, "loaded") != 0 || !valid_unit_name(name)) {
+            continue;
+        }
+
+        cJSON *u = cJSON_CreateObject();
+        if (!u) {
+            break;
+        }
+        cJSON_AddStringToObject(u, "name", name);
+        cJSON_AddStringToObject(u, "active", active);
+        cJSON_AddStringToObject(u, "sub", sub);
+        cJSON_AddItemToArray(units, u);
+        count++;
+    }
+
+    pclose(fp);
+
+    if (count == 0) {
+        cJSON_Delete(root);
+        return;
+    }
+
+    char *body = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+
+    if (!body) {
+        return;
+    }
+
+    char response[512];
+    int status = http_request(
+        "POST",
+        host,
+        port,
+        "/api/v1/agent/services",
+        auth_token,
+        body,
+        response,
+        sizeof(response)
+    );
+    free(body);
+
+    if (status < 200 || status >= 300) {
+        fprintf(stderr, "[Services] Server returned HTTP %d for the service list.
+", status);
+    }
+}

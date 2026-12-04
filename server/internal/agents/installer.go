@@ -195,11 +195,17 @@ if [[ -z "$AGENT_ID" || -z "$CREDENTIAL" ]]; then
   exit 1
 fi
 
-# Parse host and port from server URL
+# Parse host and port from server URL (default 443 for https, 80 for http)
 SERVER_HOST_PORT="${SENTRIX_SERVER#*://}"
+SERVER_HOST_PORT="${SERVER_HOST_PORT%%/*}"
 SERVER_HOST="${SERVER_HOST_PORT%%:*}"
-SERVER_PORT="${SERVER_HOST_PORT##*:}"
-SERVER_PORT="${SERVER_PORT%%/*}"
+if [[ "$SERVER_HOST_PORT" == *:* ]]; then
+  SERVER_PORT="${SERVER_HOST_PORT##*:}"
+elif echo "$SENTRIX_SERVER" | grep -qi '^https://'; then
+  SERVER_PORT="443"
+else
+  SERVER_PORT="80"
+fi
 
 # Determine TLS mode
 USE_TLS="true"

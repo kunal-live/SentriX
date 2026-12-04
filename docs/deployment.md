@@ -67,6 +67,14 @@ WEB_ORIGIN=https://sentrix.yourcompany.com
 SENTRIX_PUBLIC_URL=https://sentrix.yourcompany.com
 ```
 
+Optional settings:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SENTRIX_TRUSTED_PROXIES` | (none) | CIDRs of your reverse proxy, so rate limiting and audit logs use the real client IP from `X-Forwarded-For`. |
+| `SENTRIX_DIGEST` | on | Set to `off` to stop the weekly health digest. |
+| `SENTRIX_DIGEST_TZ` | server time zone | Time zone for the digest (sent Mondays at 09:00), e.g. `Asia/Kolkata`. |
+
 ### Step 2: Start Containers
 ```bash
 docker compose -f deploy/compose/compose.prod.yml up -d
@@ -80,6 +88,9 @@ docker compose -f deploy/compose/compose.prod.yml ps
 ---
 
 ## 3. Reverse Proxy & TLS Configuration
+
+For a step-by-step Caddy setup (including Caddy in Docker, moving agents to
+HTTPS and turning on two-factor login) see [https.md](https.md).
 
 ### Caddy (Recommended)
 Add this block to `/etc/caddy/Caddyfile`:

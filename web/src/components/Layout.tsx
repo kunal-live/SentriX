@@ -23,6 +23,9 @@ import {
   Bell,
   Code,
   LogOut,
+  HardDrive,
+  FileBarChart,
+  KeyRound,
   Search,
   ChevronRight,
   ChevronDown,
@@ -75,6 +78,9 @@ export const navSections: NavSection[] = [
       { path: '/incidents', label: 'Incidents', icon: AlertTriangle, badge: 'incidents' },
       { path: '/alerts', label: 'Alert Rules', icon: BellRing },
       { path: '/checks', label: 'Health Checks', icon: CheckCircle2 },
+      { path: '/uptime', label: 'Website & SSL Uptime', icon: Globe },
+      { path: '/forecast', label: 'Disk Forecast', icon: HardDrive },
+      { path: '/reports', label: 'Weekly Digest', icon: FileBarChart },
       { path: '/runbooks', label: 'Runbook Automation', icon: Terminal },
     ],
   },
@@ -90,6 +96,7 @@ export const navSections: NavSection[] = [
     id: 'platform',
     title: 'Platform & Security',
     items: [
+      { path: '/account/security', label: 'My Account & 2FA', icon: KeyRound },
       { path: '/security', label: 'Security Center', icon: Shield },
       { path: '/audit', label: 'Audit Logs', icon: ShieldCheck },
       { path: '/users', label: 'Team & RBAC', icon: Users },
@@ -388,9 +395,6 @@ export function Layout({ children }: { children: ReactNode }) {
                 {wsStatus === 'connected' ? 'WS STREAM' : 'POLLING'}
               </span>
             </div>
-            <span className="text-[10px] font-mono text-healthy bg-healthy/10 px-1.5 py-0.5 rounded border border-healthy/20">
-              99.98% SLA
-            </span>
           </div>
 
           <div className="flex items-center justify-between text-xs px-1">

@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import { ApiError } from '../../lib/api';
 import {
   Shield,
   Lock,
@@ -8,16 +9,16 @@ import {
   ArrowRight,
   AlertCircle,
   KeyRound,
-  CheckCircle2,
-  Sparkles,
 } from 'lucide-react';
 
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('admin@sentrix.local');
-  const [password, setPassword] = useState('admin12345');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -27,18 +28,24 @@ export function LoginPage() {
     setSubmitting(true);
 
     try {
-      await login(email, password);
+      await login(email, password, needsCode ? totpCode : undefined);
       navigate('/');
-    } catch {
-      setError('Authentication rejected. Verify your email and access key.');
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : null;
+      if (apiErr?.code === 'two_factor_required') {
+        setNeedsCode(true);
+        setError(null);
+      } else if (apiErr?.code === 'invalid_two_factor_code') {
+        setTotpCode('');
+        setError('That code is not valid. Wait for the next code and try again.');
+      } else if (apiErr?.status === 429) {
+        setError(apiErr.message);
+      } else {
+        setError('Sign-in failed. Check your email and password.');
+      }
     } finally {
       setSubmitting(false);
     }
-  }
-
-  function fillDemoCredentials() {
-    setEmail('admin@sentrix.local');
-    setPassword('admin12345');
   }
 
   return (
@@ -114,6 +121,33 @@ export function LoginPage() {
               </div>
             </div>
 
+            {/* Two-factor code (shown once the password is accepted) */}
+            {needsCode && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-mono font-medium text-muted">
+                  Two-factor code
+                </label>
+                <div className="relative">
+                  <KeyRound
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                    size={16}
+                  />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={6}
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="6-digit code from your authenticator app"
+                    className="w-full bg-background/80 border border-border focus:border-primary rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-muted focus:outline-none focus:ring-1 focus:ring-primary/40 transition-all font-mono tracking-[0.3em]"
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Submit Button */}
             <button
               type="submit"
@@ -127,31 +161,13 @@ export function LoginPage() {
               />
             </button>
           </form>
-
-          {/* Quick Demo Helper */}
-          <div className="mt-6 pt-5 border-t border-border/80 flex items-center justify-between text-xs">
-            <span className="text-muted text-[11px] font-mono">Demo Environment</span>
-            <button
-              type="button"
-              onClick={fillDemoCredentials}
-              className="inline-flex items-center gap-1.5 text-primary-light hover:text-white font-medium transition-colors"
-            >
-              <Sparkles size={13} />
-              <span>Fill Demo Admin</span>
-            </button>
-          </div>
         </div>
 
-        {/* Footer Security Badges */}
-        <div className="flex items-center justify-center gap-4 text-[11px] font-mono text-muted">
-          <span className="flex items-center gap-1.5">
-            <CheckCircle2 size={12} className="text-healthy" /> TLS 1.3 Active
-          </span>
-          <span>•</span>
-          <span>JWT Bearer RBAC</span>
-          <span>•</span>
-          <span>TimescaleDB Engine</span>
-        </div>
+        <p className="text-center text-[11px] font-mono text-muted">
+          {window.location.protocol === 'https:'
+            ? 'Encrypted connection (HTTPS)'
+            : 'Warning: this connection is not encrypted (HTTP)'}
+        </p>
       </div>
     </div>
   );

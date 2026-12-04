@@ -85,6 +85,7 @@ func validateCSRF(r *http.Request) bool {
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+	TOTPCode string `json:"totp_code"`
 }
 
 type refreshRequest struct {
@@ -199,6 +200,35 @@ func HandleLogin(pool *pgxpool.Pool) http.HandlerFunc {
 			_ = RecordLoginFailure(ctx, pool, req.Email)
 			http.Error(w, "invalid email or password", http.StatusUnauthorized)
 			return
+		}
+
+		// Two-factor login: the password was right, now the code must be too.
+		var totpEnabled bool
+		var totpSecret *string
+		var totpLastStep int64
+		if err := pool.QueryRow(ctx, `
+			SELECT totp_enabled, totp_secret, totp_last_step FROM users WHERE id = $1
+		`, userID).Scan(&totpEnabled, &totpSecret, &totpLastStep); err != nil {
+			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+		if totpEnabled && totpSecret != nil {
+			if strings.TrimSpace(req.TOTPCode) == "" {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{
+					"error":   "two_factor_required",
+					"message": "enter the 6-digit code from your authenticator app",
+				})
+				return
+			}
+			step, ok := VerifyTOTP(*totpSecret, req.TOTPCode, totpLastStep, time.Now())
+			if !ok || !consumeTOTPStep(ctx, pool, userID, step) {
+				_ = RecordLoginFailure(ctx, pool, req.Email)
+				writeJSON(w, http.StatusUnauthorized, map[string]any{
+					"error":   "invalid_two_factor_code",
+					"message": "that two-factor code is not valid",
+				})
+				return
+			}
 		}
 
 		_ = ResetLoginFailures(ctx, pool, req.Email)

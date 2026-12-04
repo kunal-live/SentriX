@@ -36,6 +36,42 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           cd server && govulncheck ./...
 
+  integration:
+    # Migrations and the database-backed features (disk forecast, uptime
+    # monitors, weekly digest, service list, two-factor login) against a real
+    # TimescaleDB.
+    runs-on: ubuntu-latest
+
+    services:
+      db:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: sentrix
+          POSTGRES_PASSWORD: sentrix
+          POSTGRES_DB: sentrix_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sentrix -d sentrix_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+
+      - name: Integration tests
+        env:
+          SENTRIX_TEST_DATABASE_URL: postgres://sentrix:sentrix@localhost:5432/sentrix_test?sslmode=disable
+        run: cd server && go test -race -count=1 -v ./internal/integration/
+
   web:
     runs-on: ubuntu-latest
 

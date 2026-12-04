@@ -1,4 +1,6 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { fetchJSON } from '../../lib/api';
 import { useServers } from '../../hooks/useDashboard';
 import { ConfirmDialog } from '../../components/ui/Primitives';
 import {
@@ -20,6 +22,15 @@ import {
   Wifi,
   Sliders,
 } from 'lucide-react';
+
+interface ReportedUnit {
+  name: string;
+  active: string;
+  sub: string;
+  watched: boolean;
+}
+
+const COMMON_SERVICES = ['nginx', 'caddy', 'docker', 'postgresql', 'mysql', 'redis-server', 'ssh', 'cron'];
 
 const checkTypes = [
   { key: 'PROCESS', label: 'Process Check', icon: Cpu, desc: 'Assert Linux process name is alive' },
@@ -48,6 +59,25 @@ export function ChecksPage() {
   const [command, setCommand] = useState('');
   const [commandArgs, setCommandArgs] = useState('');
 
+  const [unitFilter, setUnitFilter] = useState('');
+
+  // systemd services the agent on the selected server reported.
+  const { data: reported } = useQuery<{ units: ReportedUnit[]; collected_at: string | null }>({
+    queryKey: ['server-services', serverId],
+    queryFn: () => fetchJSON(`/servers/${serverId}/services`),
+    enabled: showModal && type === 'SERVICE' && !!serverId,
+  });
+  const units = useMemo(() => {
+    const all = reported?.units ?? [];
+    const f = unitFilter.trim().toLowerCase();
+    return (f ? all.filter((u) => u.name.toLowerCase().includes(f)) : all).slice(0, 60);
+  }, [reported, unitFilter]);
+
+  function pickUnit(unit: string) {
+    setServiceUnit(unit);
+    if (!name.trim()) setName(`Service: ${unit.replace(/\.service$/, '')}`);
+  }
+
   const [error, setError] = useState<string | null>(null);
   const [checkToDelete, setCheckToDelete] = useState<string | null>(null);
 
@@ -61,8 +91,8 @@ export function ChecksPage() {
     }
 
     let config: any = {};
-    if (type === 'PROCESS') config = { process_name: processName };
-    else if (type === 'SERVICE') config = { unit_name: serviceUnit };
+    if (type === 'PROCESS') config = { name: processName.trim() };
+    else if (type === 'SERVICE') config = { unit: serviceUnit.trim() };
     else if (type === 'PORT') config = { host, port: Number(port) };
     else if (type === 'COMMAND') {
       config = {
@@ -79,7 +109,9 @@ export function ChecksPage() {
       enabled: true,
       interval_seconds: 15,
       timeout_seconds: 5,
-      failure_threshold: 3,
+      // Agents run checks every 30s: service watch alerts after 2 misses
+      // (about a minute), other checks after 3.
+      failure_threshold: type === 'SERVICE' ? 2 : 3,
       success_threshold: 1,
       config,
     };
@@ -91,8 +123,8 @@ export function ChecksPage() {
       setProcessName('');
       setServiceUnit('');
       setCommand('');
-    } catch {
-      setError('Failed to deploy check to node.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create the check.');
     }
   }
 
@@ -215,15 +247,82 @@ export function ChecksPage() {
               )}
 
               {type === 'SERVICE' && (
-                <div>
-                  <label className="block text-xs font-mono text-muted mb-1">Systemd Service Unit</label>
-                  <input
-                    value={serviceUnit}
-                    onChange={(e) => setServiceUnit(e.target.value)}
-                    placeholder="e.g. postgresql.service, docker.service"
-                    className="w-full bg-surface border border-border focus:border-primary rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
-                    required
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-mono text-muted mb-1">Systemd Service Unit</label>
+                    <input
+                      value={serviceUnit}
+                      onChange={(e) => setServiceUnit(e.target.value)}
+                      placeholder="e.g. nginx.service, postgresql.service, caddy.service"
+                      className="w-full bg-surface border border-border focus:border-primary rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                      required
+                    />
+                    <p className="text-[11px] text-muted mt-1">
+                      Alerts within about a minute if <code>systemctl is-active</code> says the service is not running.
+                    </p>
+                  </div>
+
+                  {!serverId ? (
+                    <p className="text-[11px] text-muted">Select a server to see its services.</p>
+                  ) : reported && reported.units.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-mono text-muted">
+                          Services on this server ({reported.units.length}) · click to pick
+                        </span>
+                        <input
+                          value={unitFilter}
+                          onChange={(e) => setUnitFilter(e.target.value)}
+                          placeholder="filter…"
+                          className="w-40 bg-surface border border-border rounded-lg px-2 py-1 text-[11px] text-white focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto">
+                        {units.map((u) => (
+                          <button
+                            type="button"
+                            key={u.name}
+                            onClick={() => pickUnit(u.name)}
+                            title={`${u.active} (${u.sub})${u.watched ? ' · already watched' : ''}`}
+                            className={`px-2 py-1 text-[11px] font-mono border transition-colors ${
+                              serviceUnit === u.name
+                                ? 'bg-white text-black border-white'
+                                : u.active === 'active'
+                                  ? 'border-border text-white hover:border-white'
+                                  : 'border-border text-muted hover:border-white'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle ${
+                                u.active === 'active' ? 'bg-healthy' : u.active === 'failed' ? 'bg-critical' : 'bg-offline'
+                              }`}
+                            />
+                            {u.name.replace(/\.service$/, '')}
+                            {u.watched && <span className="ml-1 text-healthy">✓</span>}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-muted">
+                        This server's agent hasn't reported its service list yet (agents installed before this update don't).
+                        Type the name, or pick a common one:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {COMMON_SERVICES.map((svc) => (
+                          <button
+                            type="button"
+                            key={svc}
+                            onClick={() => pickUnit(`${svc}.service`)}
+                            className="px-2 py-1 text-[11px] font-mono border border-border text-white hover:border-white"
+                          >
+                            {svc}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

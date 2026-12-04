@@ -407,6 +407,12 @@ int main(int argc, char *argv[]) {
             run_checks_cycle(config.server_host, config.server_port, config.agent_id, config.auth_token);
         }
 
+        // systemd service list for the dashboard's service picker: shortly
+        // after start, then every 5 minutes.
+        if (link_up && sequence % 30 == 2) {
+            report_services(config.server_host, config.server_port, config.auth_token);
+        }
+
         // Top processes every 3 cycles (30s). The collector is also sampled on
         // the cycle before, so the CPU percentages cover a ~10s window.
         if ((sequence + 1) % 3 == 0 || sequence % 3 == 0) {

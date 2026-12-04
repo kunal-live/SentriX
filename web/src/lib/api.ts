@@ -83,6 +83,38 @@ export async function refreshSession(): Promise<boolean> {
   return activeRefreshPromise;
 }
 
+/** Error carrying the HTTP status and the server's message / error code. */
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function apiError(res: Response): Promise<ApiError> {
+  let message = `API error: ${res.status}`;
+  let code: string | undefined;
+  try {
+    const text = (await res.text()).trim();
+    if (text) {
+      try {
+        const body = JSON.parse(text);
+        code = typeof body.error === 'string' ? body.error : body.error?.code ?? body.code;
+        message = body.message ?? body.error?.message ?? (typeof body.error === 'string' ? body.error : message);
+      } catch {
+        message = text.slice(0, 300);
+      }
+    }
+  } catch {
+    // keep the generic message
+  }
+  return new ApiError(res.status, message, code);
+}
+
 export async function publicFetch<T>(
   path: string,
   options: RequestInit = {}
@@ -100,7 +132,7 @@ export async function publicFetch<T>(
   });
 
   if (!res.ok) {
-    throw new Error(`API error: ${res.status}`);
+    throw await apiError(res);
   }
 
   if (res.status === 204) {
@@ -150,7 +182,7 @@ export async function apiFetch<T>(
   }
 
   if (!res.ok) {
-    throw new Error(`API error: ${res.status}`);
+    throw await apiError(res);
   }
 
   if (res.status === 204) {

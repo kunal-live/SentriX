@@ -28,6 +28,7 @@ import (
 	"github.com/sentrix/server/internal/databases"
 	"github.com/sentrix/server/internal/demo"
 	"github.com/sentrix/server/internal/developer"
+	"github.com/sentrix/server/internal/forecast"
 	"github.com/sentrix/server/internal/health"
 	"github.com/sentrix/server/internal/incidents"
 	"github.com/sentrix/server/internal/logs"
@@ -35,12 +36,14 @@ import (
 	"github.com/sentrix/server/internal/network"
 	"github.com/sentrix/server/internal/notifications"
 	"github.com/sentrix/server/internal/realtime"
+	"github.com/sentrix/server/internal/reports"
 	"github.com/sentrix/server/internal/security"
 	"github.com/sentrix/server/internal/selfmetrics"
 	"github.com/sentrix/server/internal/servers"
 	"github.com/sentrix/server/internal/services"
 	"github.com/sentrix/server/internal/storage"
 	"github.com/sentrix/server/internal/traces"
+	"github.com/sentrix/server/internal/uptime"
 )
 
 func main() {
@@ -197,6 +200,10 @@ func main() {
 					r.Get("/me", auth.HandleMe())
 					r.Post("/password", auth.HandleChangePassword(pool))
 					r.Post("/change-password", auth.HandleChangePassword(pool))
+					r.Get("/2fa", auth.HandleTOTPStatus(pool))
+					r.Post("/2fa/setup", auth.HandleTOTPSetup(pool))
+					r.Post("/2fa/enable", auth.HandleTOTPEnable(pool))
+					r.Post("/2fa/disable", auth.HandleTOTPDisable(pool))
 				})
 			})
 
@@ -217,6 +224,7 @@ func main() {
 				r.Get("/agent/checks", checks.HandleAgentChecks(pool))
 				r.Post("/agent/check-results", checks.HandleAgentCheckResults(pool))
 				r.Post("/agent/processes", metrics.HandleAgentProcesses(pool))
+				r.Post("/agent/services", checks.HandleAgentServices(pool))
 			})
 
 			// Telemetry ingestion endpoints (authenticated via Agent credential OR User JWT)
@@ -249,6 +257,10 @@ func main() {
 				r.Get("/servers/{serverID}/metrics", metrics.HandleServerMetrics(pool))
 				r.Get("/servers/{serverID}/processes", metrics.HandleServerProcesses(pool))
 				r.Get("/servers/{serverID}/logs", logs.HandleServerLogs(pool))
+				r.Get("/servers/{serverID}/services", checks.HandleServerServices(pool))
+				r.Get("/forecast/disk", forecast.HandleDiskForecast(pool))
+				r.Get("/uptime/monitors", uptime.HandleListMonitors(pool))
+				r.Get("/reports/weekly", reports.HandleWeeklyReport(pool))
 				r.Get("/metrics/query", metrics.HandleQueryMetrics(pool))
 				r.Get("/incidents", incidents.HandleListIncidents(pool))
 				r.Get("/alerts/rules", alerts.HandleListRules(pool))
@@ -343,6 +355,11 @@ func main() {
 					r.Delete("/alerts/rules/{ruleID}", alerts.HandleDeleteRule(pool))
 
 					r.Post("/silences", alerts.HandleCreateSilence(pool))
+
+					r.Post("/uptime/monitors", uptime.HandleCreateMonitor(pool))
+					r.Patch("/uptime/monitors/{monitorID}", uptime.HandleUpdateMonitor(pool))
+					r.Delete("/uptime/monitors/{monitorID}", uptime.HandleDeleteMonitor(pool))
+					r.Post("/uptime/monitors/{monitorID}/check", uptime.HandleCheckNow(pool))
 					r.Delete("/silences/{silenceID}", alerts.HandleDeleteSilence(pool))
 					r.Get("/audit-logs", auth.HandleGetAuditLogs(pool))
 
@@ -373,6 +390,7 @@ func main() {
 					r.Post("/notifications/channels/test", notifications.HandleTestChannel(pool))
 
 					r.Get("/notifications/jobs", notifications.HandleListJobs(pool))
+					r.Post("/reports/weekly/send", reports.HandleSendWeeklyReport(pool))
 				})
 			})
 
@@ -384,6 +402,9 @@ func main() {
 		go alerts.StartEngine(ctx, pool)
 		go notifications.StartWorker(ctx, pool)
 		go servers.StartStatusMonitor(ctx, pool)
+		go forecast.StartMonitor(ctx, pool)
+		go uptime.StartRunner(ctx, pool)
+		go reports.StartScheduler(ctx, pool)
 	} else {
 		slog.Warn("Database not connected; running in Standalone Demo Mode with live simulation!")
 		traces.EnableDemoMode()

@@ -28,6 +28,10 @@ import { UsersPage } from './features/users/UsersPage';
 import { NotificationsPage } from './features/notifications/NotificationsPage';
 import { DeveloperPlatformPage } from './features/developer/DeveloperPlatformPage';
 import { LoginPage } from './features/auth/LoginPage';
+import { UptimePage } from './features/uptime/UptimePage';
+import { DiskForecastPage } from './features/forecast/DiskForecastPage';
+import { WeeklyReportPage } from './features/reports/WeeklyReportPage';
+import { AccountSecurityPage } from './features/account/AccountSecurityPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -79,6 +83,10 @@ function App() {
             <Route path="/incidents/:incidentId" element={<Page><IncidentDetailPage /></Page>} />
             <Route path="/alerts" element={<Page><AlertRulesPage /></Page>} />
             <Route path="/checks" element={<Page><ChecksPage /></Page>} />
+            <Route path="/uptime" element={<Page><UptimePage /></Page>} />
+            <Route path="/forecast" element={<Page><DiskForecastPage /></Page>} />
+            <Route path="/reports" element={<Page><WeeklyReportPage /></Page>} />
+            <Route path="/account/security" element={<Page><AccountSecurityPage /></Page>} />
             <Route path="/runbooks" element={<Page><RunbooksPage /></Page>} />
 
             {/* Diagnostics & AI */}
