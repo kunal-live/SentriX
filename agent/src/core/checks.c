@@ -664,7 +664,6 @@ void report_services(const char *host, int port, const char *auth_token) {
     free(body);
 
     if (status < 200 || status >= 300) {
-        fprintf(stderr, "[Services] Server returned HTTP %d for the service list.
-", status);
+        fprintf(stderr, "[Services] Server returned HTTP %d for the service list.\n", status);
     }
 }
