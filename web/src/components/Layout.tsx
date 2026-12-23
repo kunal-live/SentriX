@@ -23,9 +23,6 @@ import {
   Bell,
   Code,
   LogOut,
-  HardDrive,
-  FileBarChart,
-  KeyRound,
   Search,
   ChevronRight,
   ChevronDown,
@@ -78,9 +75,6 @@ export const navSections: NavSection[] = [
       { path: '/incidents', label: 'Incidents', icon: AlertTriangle, badge: 'incidents' },
       { path: '/alerts', label: 'Alert Rules', icon: BellRing },
       { path: '/checks', label: 'Health Checks', icon: CheckCircle2 },
-      { path: '/uptime', label: 'Website & SSL Uptime', icon: Globe },
-      { path: '/forecast', label: 'Disk Forecast', icon: HardDrive },
-      { path: '/reports', label: 'Weekly Digest', icon: FileBarChart },
       { path: '/runbooks', label: 'Runbook Automation', icon: Terminal },
     ],
   },
@@ -96,7 +90,6 @@ export const navSections: NavSection[] = [
     id: 'platform',
     title: 'Platform & Security',
     items: [
-      { path: '/account/security', label: 'My Account & 2FA', icon: KeyRound },
       { path: '/security', label: 'Security Center', icon: Shield },
       { path: '/audit', label: 'Audit Logs', icon: ShieldCheck },
       { path: '/users', label: 'Team & RBAC', icon: Users },
@@ -270,9 +263,8 @@ export function Layout({ children }: { children: ReactNode }) {
                   <span className="flex items-center gap-1.5">
                     <ChevronDown
                       size={11}
-                      className={`text-muted/60 group-hover:text-white transition-transform duration-150 ${
-                        isCollapsed ? '-rotate-90' : 'rotate-0'
-                      }`}
+                      className={`text-muted/60 group-hover:text-white transition-transform duration-150 ${isCollapsed ? '-rotate-90' : 'rotate-0'
+                        }`}
                     />
                     <span className={hasActiveChild ? 'text-primary-light font-bold' : ''}>
                       {section.title}
@@ -301,19 +293,17 @@ export function Layout({ children }: { children: ReactNode }) {
                         <Link
                           key={item.path}
                           to={item.path}
-                          className={`flex items-center justify-between px-2.5 py-1.5 text-xs font-medium transition-all group relative ${
-                            isActive
-                              ? 'bg-white text-black font-semibold border border-white'
-                              : 'text-muted hover:text-white hover:bg-surface-highlight border border-transparent hover:border-border'
-                          }`}
+                          className={`flex items-center justify-between px-2.5 py-1.5 text-xs font-medium transition-all group relative ${isActive
+                            ? 'bg-white text-black font-semibold border border-white'
+                            : 'text-muted hover:text-white hover:bg-surface-highlight border border-transparent hover:border-border'
+                            }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div
-                              className={`p-1 transition-colors shrink-0 ${
-                                isActive
-                                  ? 'bg-black text-white'
-                                  : 'text-muted group-hover:text-white bg-surface-highlight/50'
-                              }`}
+                              className={`p-1 transition-colors shrink-0 ${isActive
+                                ? 'bg-black text-white'
+                                : 'text-muted group-hover:text-white bg-surface-highlight/50'
+                                }`}
                             >
                               <Icon size={14} />
                             </div>
@@ -350,21 +340,19 @@ export function Layout({ children }: { children: ReactNode }) {
                 <div
                   className="bg-healthy h-full transition-all duration-500"
                   style={{
-                    width: `${
-                      summary?.servers.total
-                        ? (summary.servers.online / summary.servers.total) * 100
-                        : 0
-                    }%`,
+                    width: `${summary?.servers.total
+                      ? (summary.servers.online / summary.servers.total) * 100
+                      : 0
+                      }%`,
                   }}
                 />
                 <div
                   className="bg-warning h-full transition-all duration-500"
                   style={{
-                    width: `${
-                      summary?.servers.total
-                        ? (summary.servers.suspect / summary.servers.total) * 100
-                        : 0
-                    }%`,
+                    width: `${summary?.servers.total
+                      ? (summary.servers.suspect / summary.servers.total) * 100
+                      : 0
+                      }%`,
                   }}
                 />
               </div>
@@ -385,16 +373,18 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-surface/50 border border-border">
             <div className="flex items-center gap-2 text-xs">
               <span
-                className={`w-2 h-2 rounded-full ${
-                  wsStatus === 'connected'
-                    ? 'bg-healthy animate-pulse-glow shadow-glow-healthy'
-                    : 'bg-warning'
-                }`}
+                className={`w-2 h-2 rounded-full ${wsStatus === 'connected'
+                  ? 'bg-healthy animate-pulse-glow shadow-glow-healthy'
+                  : 'bg-warning'
+                  }`}
               />
               <span className="text-muted font-mono text-[11px]">
                 {wsStatus === 'connected' ? 'WS STREAM' : 'POLLING'}
               </span>
             </div>
+            <span className="text-[10px] font-mono text-healthy bg-healthy/10 px-1.5 py-0.5 rounded border border-healthy/20">
+              99.98% SLA
+            </span>
           </div>
 
           <div className="flex items-center justify-between text-xs px-1">

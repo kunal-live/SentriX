@@ -262,33 +262,45 @@ func HandleInvestigate(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 		defer tx.Rollback(ctx)
 
-		var serverID string
+		var serverID, currentStatus string
+		err = tx.QueryRow(ctx, `
+			SELECT server_id, status FROM incidents WHERE id = $1 FOR UPDATE
+		`, incidentID).Scan(&serverID, &currentStatus)
+		if err == pgx.ErrNoRows {
+			api.RespondError(w, r, http.StatusNotFound, "NOT_FOUND", "Incident not found")
+			return
+		} else if err != nil {
+			api.RespondError(w, r, http.StatusInternalServerError, "DB_ERROR", "Update failed")
+			return
+		}
+		if currentStatus == "INVESTIGATING" {
+			api.RespondJSON(w, http.StatusOK, map[string]string{"status": "INVESTIGATING"})
+			return
+		}
+		if err := ValidateTransition(currentStatus, "INVESTIGATING"); err != nil {
+			api.RespondError(w, r, http.StatusConflict, "INVALID_STATE", err.Error())
+			return
+		}
+
 		err = tx.QueryRow(ctx, `
 			UPDATE incidents
 			SET status = 'INVESTIGATING', updated_at = NOW()
 			WHERE id = $1
-			  AND status IN ('OPEN', 'ACKNOWLEDGED')
+			  AND status = $2
 			RETURNING server_id
-		`, incidentID).Scan(&serverID)
+		`, incidentID, currentStatus).Scan(&serverID)
 		if err == pgx.ErrNoRows {
-			var currentStatus string
-			errStatus := tx.QueryRow(ctx, `SELECT status FROM incidents WHERE id = $1`, incidentID).Scan(&currentStatus)
-			if errStatus != nil {
-				api.RespondError(w, r, http.StatusNotFound, "NOT_FOUND", "Incident not found")
-				return
-			}
-			if currentStatus == "INVESTIGATING" {
-				api.RespondJSON(w, http.StatusOK, map[string]string{"status": "INVESTIGATING"})
-				return
-			}
-			api.RespondError(w, r, http.StatusConflict, "INVALID_STATE", "Cannot transition to INVESTIGATING from "+currentStatus)
+			api.RespondError(w, r, http.StatusConflict, "INVALID_STATE", "Incident state changed concurrently")
 			return
 		} else if err != nil {
 			api.RespondError(w, r, http.StatusInternalServerError, "DB_ERROR", "Update failed")
 			return
 		}
 
-		_ = WriteTimelineTx(ctx, tx, incidentID, &actor.ID, "INVESTIGATING", "Active investigation initiated by "+actor.Email)
+		if err := WriteTimelineTx(ctx, tx, incidentID, &actor.ID, "INVESTIGATING", "Active investigation initiated by "+actor.Email); err != nil {
+			api.RespondError(w, r, http.StatusInternalServerError, "TIMELINE_FAILED", "Failed to record incident transition")
+			return
+		}
 
 		if err := tx.Commit(ctx); err != nil {
 			api.RespondError(w, r, http.StatusInternalServerError, "DB_ERROR", "Commit failed")
