@@ -123,6 +123,10 @@ func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
 			state = "DOWN"
 		}
 	}
+	if !canTransitionMonitorState(prev, state) {
+		slog.Error("uptime runner rejected invalid monitor state transition", "monitor", m.Name, "from", prev, "to", state)
+		return res
+	}
 
 	certAlerted := m.CertAlerted
 	notifyCert := false

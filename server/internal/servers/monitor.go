@@ -59,6 +59,11 @@ func reconcileServerStatuses(ctx context.Context, pool *pgxpool.Pool) {
 		FROM computed c
 		WHERE s.id = c.id
 		  AND s.status IS DISTINCT FROM c.new_status
+		  AND (
+			(s.status = 'ONLINE' AND c.new_status IN ('SUSPECT', 'OFFLINE')) OR
+			(s.status = 'SUSPECT' AND c.new_status IN ('ONLINE', 'OFFLINE')) OR
+			(s.status = 'OFFLINE' AND c.new_status IN ('ONLINE', 'SUSPECT'))
+		  )
 		RETURNING c.id, c.name, c.old_status, c.new_status
 	`)
 	if err != nil {

@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -144,6 +145,10 @@ func ProcessResult(
 		} else if state != "FAILING" {
 			state = "OK"
 		}
+	}
+
+	if !canTransitionCheckState(prevState, state) {
+		return fmt.Errorf("invalid check state transition: %s -> %s", prevState, state)
 	}
 
 	_, err = tx.Exec(ctx, `

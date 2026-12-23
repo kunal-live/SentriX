@@ -18,6 +18,7 @@ import (
 type jobRow struct {
 	ID          string
 	ChannelID   string
+	Status      string
 	Attempts    int
 	MaxAttempts int
 	Payload     []byte
@@ -94,14 +95,14 @@ func claimDueJobs(ctx context.Context, pool *pgxpool.Pool) ([]jobRow, error) {
 			LIMIT 20
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING id, channel_id, attempts, max_attempts, payload
+		RETURNING id, channel_id, status, attempts, max_attempts, payload
 	`, fmt.Sprintf("%d seconds", int(jobLease.Seconds())))
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobRow, error) {
 		var job jobRow
-		err := row.Scan(&job.ID, &job.ChannelID, &job.Attempts, &job.MaxAttempts, &job.Payload)
+		err := row.Scan(&job.ID, &job.ChannelID, &job.Status, &job.Attempts, &job.MaxAttempts, &job.Payload)
 		return job, err
 	})
 }
@@ -118,17 +119,17 @@ func processJob(ctx context.Context, tx pgx.Tx, job jobRow) {
 	`, job.ChannelID).Scan(&channelType, &enabled, &config)
 
 	if err != nil {
-		markJobFailed(ctx, tx, job.ID, "notification channel not found", 0)
+		markJobFailed(ctx, tx, job, "notification channel not found", 0)
 		return
 	}
 
 	if !enabled {
-		markJobFailed(ctx, tx, job.ID, "notification channel disabled", 0)
+		markJobFailed(ctx, tx, job, "notification channel disabled", 0)
 		return
 	}
 
 	if channelType != "WEBHOOK" {
-		markJobFailed(ctx, tx, job.ID, "unsupported notification channel type", 0)
+		markJobFailed(ctx, tx, job, "unsupported notification channel type", 0)
 		return
 	}
 
@@ -137,25 +138,33 @@ func processJob(ctx context.Context, tx pgx.Tx, job jobRow) {
 	}
 
 	if err := json.Unmarshal(config, &cfg); err != nil || cfg.URL == "" {
-		markJobFailed(ctx, tx, job.ID, "invalid webhook configuration", 0)
+		markJobFailed(ctx, tx, job, "invalid webhook configuration", 0)
 		return
 	}
 
 	statusCode, err := sendWebhook(ctx, cfg.URL, job.Payload)
 
 	if err == nil {
-		_, updateErr := tx.Exec(ctx, `
+		if !canTransitionNotificationJob(job.Status, "SENT") {
+			slog.Error("notification worker rejected invalid job transition", "job_id", job.ID, "from", job.Status, "to", "SENT")
+			return
+		}
+		tag, updateErr := tx.Exec(ctx, `
 			UPDATE notification_jobs
 			SET
 				status = 'SENT',
 				attempts = attempts + 1,
 				last_error = NULL,
 				updated_at = NOW()
-			WHERE id = $1
-		`, job.ID)
+			WHERE id = $1 AND status = $2
+		`, job.ID, job.Status)
 
 		if updateErr != nil {
 			slog.Error("failed to mark notification job sent", "error", updateErr)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			return
 		}
 
 		insertDelivery(ctx, tx, job.ID, "SUCCESS", statusCode, "")
@@ -168,11 +177,15 @@ func processJob(ctx context.Context, tx pgx.Tx, job jobRow) {
 	if job.Attempts >= job.MaxAttempts {
 		newStatus = "FAILED"
 	}
+	if !canTransitionNotificationJob(job.Status, newStatus) {
+		slog.Error("notification worker rejected invalid job transition", "job_id", job.ID, "from", job.Status, "to", newStatus)
+		return
+	}
 
 	delaySeconds := 30 * (1 << (job.Attempts - 1))
 	nextAttempt := time.Now().Add(time.Duration(delaySeconds) * time.Second)
 
-	_, updateErr := tx.Exec(ctx, `
+	tag, updateErr := tx.Exec(ctx, `
 		UPDATE notification_jobs
 		SET
 			status = $2,
@@ -180,11 +193,15 @@ func processJob(ctx context.Context, tx pgx.Tx, job jobRow) {
 			last_error = $4,
 			next_attempt_at = $5,
 			updated_at = NOW()
-		WHERE id = $1
-	`, job.ID, newStatus, job.Attempts, err.Error(), nextAttempt)
+		WHERE id = $1 AND status = $6
+	`, job.ID, newStatus, job.Attempts, err.Error(), nextAttempt, job.Status)
 
 	if updateErr != nil {
 		slog.Error("failed to update failed notification job", "error", updateErr)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		return
 	}
 
 	insertDelivery(ctx, tx, job.ID, "FAILED", statusCode, err.Error())
@@ -245,22 +262,30 @@ func sendWebhook(ctx context.Context, url string, payload []byte) (int, error) {
 	return resp.StatusCode, nil
 }
 
-func markJobFailed(ctx context.Context, tx pgx.Tx, jobID string, reason string, httpStatus int) {
-	_, err := tx.Exec(ctx, `
+func markJobFailed(ctx context.Context, tx pgx.Tx, job jobRow, reason string, httpStatus int) {
+	if !canTransitionNotificationJob(job.Status, "FAILED") {
+		slog.Error("notification worker rejected invalid job transition", "job_id", job.ID, "from", job.Status, "to", "FAILED")
+		return
+	}
+	tag, err := tx.Exec(ctx, `
 		UPDATE notification_jobs
 		SET
 			status = 'FAILED',
 			attempts = max_attempts,
 			last_error = $2,
 			updated_at = NOW()
-		WHERE id = $1
-	`, jobID, reason)
+		WHERE id = $1 AND status IN ('PENDING', 'RETRYING')
+	`, job.ID, reason)
 
 	if err != nil {
 		slog.Error("failed to mark notification job failed", "error", err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		return
 	}
 
-	insertDelivery(ctx, tx, jobID, "FAILED", httpStatus, reason)
+	insertDelivery(ctx, tx, job.ID, "FAILED", httpStatus, reason)
 }
 
 func insertDelivery(ctx context.Context, tx pgx.Tx, jobID string, status string, httpStatus int, errMsg string) {

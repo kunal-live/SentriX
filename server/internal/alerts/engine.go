@@ -304,7 +304,22 @@ func upsertState(
 	incidentID *string,
 	cooldownUntil *time.Time,
 ) {
-	_, err := pool.Exec(ctx, `
+	var currentState string
+	err := pool.QueryRow(ctx, `
+		SELECT state FROM alert_states WHERE rule_id = $1 AND server_id = $2
+	`, ruleID, serverID).Scan(&currentState)
+	if err == pgx.ErrNoRows {
+		currentState = "OK"
+	} else if err != nil {
+		slog.Error("alert engine failed to verify state transition", "error", err)
+		return
+	}
+	if !canTransitionAlertState(currentState, state) {
+		slog.Error("alert engine rejected invalid state transition", "from", currentState, "to", state, "rule_id", ruleID, "server_id", serverID)
+		return
+	}
+
+	_, err = pool.Exec(ctx, `
 		INSERT INTO alert_states (
 			rule_id,
 			server_id,
