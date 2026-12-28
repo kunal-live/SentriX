@@ -75,29 +75,29 @@ export const ContainersPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight text-white">Container Observability</h1>
             <span className="px-2 py-0.5 text-xs font-mono rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
               Docker Engine & OCI
             </span>
           </div>
-          <p className="text-sm text-gray-400 mt-1">
+          <p className="text-sm text-gray-400 mt-1 max-w-4xl leading-6">
             Real-time telemetry, OOM kill tracking, CPU/memory saturation, and container lifecycle across infrastructure hosts.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex w-full xl:w-auto flex-wrap items-center gap-3">
           <button
             onClick={() => setShowGuideModal(true)}
-            className="flex items-center gap-2 px-3.5 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-xl shadow-glow-primary transition-all"
+            className="inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap px-3.5 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-xl shadow-glow-primary transition-all"
           >
             <Terminal className="w-4 h-4" />
             <span>Docker Ingestion Guide</span>
           </button>
           <button
             onClick={fetchContainers}
-            className="flex items-center gap-2 px-3 py-2 bg-[#1b1e24] hover:bg-[#252932] border border-[#2e3440] text-gray-300 text-sm font-medium rounded-lg transition-colors"
+            className="inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap px-3 py-2 bg-[#1b1e24] hover:bg-[#252932] border border-[#2e3440] text-gray-300 text-sm font-medium rounded-lg transition-colors"
           >
             <RefreshCw className="w-4 h-4" />
             Refresh
@@ -106,7 +106,7 @@ export const ContainersPage: React.FC = () => {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-4 items-stretch">
         <MetricCard
           title="Active Containers"
           value={runningCount}
@@ -134,8 +134,8 @@ export const ContainersPage: React.FC = () => {
       </div>
 
       {/* Search & Filter Bar */}
-      <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-[#13161b] p-3 rounded-xl border border-[#232730]">
-        <div className="relative w-full sm:w-80">
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between bg-[#13161b] p-3 rounded-xl border border-[#232730]">
+        <div className="relative w-full sm:flex-1 sm:max-w-md">
           <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -145,7 +145,7 @@ export const ContainersPage: React.FC = () => {
             className="w-full bg-[#181c23] border border-[#2e3440] rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500 transition-colors"
           />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           {['ALL', 'RUNNING', 'EXITED'].map(st => (
             <button
               key={st}
@@ -274,9 +274,9 @@ export const ContainersPage: React.FC = () => {
       {/* Docker / Container Ingestion Modal */}
       {showGuideModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="glass-card rounded-2xl p-6 border border-cyan-500/40 shadow-glow-primary max-w-xl w-full space-y-5">
+          <div role="dialog" aria-modal="true" aria-labelledby="docker-guide-title" className="glass-card rounded-2xl p-4 sm:p-6 border border-cyan-500/40 shadow-glow-primary max-w-xl w-full max-h-[90vh] overflow-y-auto space-y-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <h2 id="docker-guide-title" className="min-w-0 text-base sm:text-lg font-bold text-white flex items-center gap-2">
                 <Terminal className="w-5 h-5 text-cyan-400" />
                 <span>Docker Container Telemetry Ingestion</span>
               </h2>

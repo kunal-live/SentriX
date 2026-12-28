@@ -93,12 +93,12 @@ export function MetricCard({
   return (
     <div
       onClick={onClick}
-      className={`glass-card p-5 rounded-2xl border border-border space-y-3 transition-all ${
+      className={`glass-card min-h-[152px] p-5 rounded-2xl border border-border flex flex-col justify-between gap-3 transition-all ${
         onClick ? 'cursor-pointer hover:border-border-strong hover:scale-[1.01]' : ''
       }`}
     >
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-muted font-medium">{displayLabel}</span>
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <span className="min-w-0 text-xs text-muted font-medium leading-5">{displayLabel}</span>
         {icon && (
           <div className={`p-2 rounded-xl border ${colorClass}`}>
             {renderIcon()}
