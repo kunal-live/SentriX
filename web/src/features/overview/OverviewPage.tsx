@@ -184,12 +184,6 @@ export function OverviewPage() {
               <ServerIcon size={20} />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-xs text-muted font-mono">
-            <span>All Clusters</span>
-            <span className="text-primary-light flex items-center gap-1 font-semibold">
-              100% Monitored <ArrowUpRight size={13} />
-            </span>
-          </div>
         </div>
 
         {/* Healthy Nodes */}

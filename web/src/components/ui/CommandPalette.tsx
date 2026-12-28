@@ -20,8 +20,6 @@ import {
   Box,
   Radio,
   GitCommit,
-  Layers,
-  Terminal,
   Database,
   Globe,
   Shield,
@@ -179,13 +177,6 @@ export function CommandPalette({
       action: () => navigate('/traces'),
     },
     {
-      id: 'nav-services',
-      title: 'Services Catalog & Microservice Registry',
-      category: 'Navigation',
-      icon: Layers,
-      action: () => navigate('/services'),
-    },
-    {
       id: 'nav-k8s',
       title: 'Kubernetes Workloads, Pods & Nodes',
       category: 'Navigation',
@@ -205,13 +196,6 @@ export function CommandPalette({
       category: 'Navigation',
       icon: Radio,
       action: () => navigate('/agents'),
-    },
-    {
-      id: 'nav-runbooks',
-      title: 'Automated Runbooks & Remediation Workflows',
-      category: 'Navigation',
-      icon: Terminal,
-      action: () => navigate('/runbooks'),
     },
     {
       id: 'nav-databases',

@@ -216,7 +216,7 @@ export const KubernetesPage: React.FC = () => {
           <MetricCard
             title="Ready Nodes"
             value={`${overview.ready_nodes} / ${overview.total_nodes}`}
-            subtitle="100% Schedulable"
+            subtitle={`${overview.ready_nodes} of ${overview.total_nodes} nodes ready`}
             icon={<Server className="w-5 h-5 text-blue-400" />}
           />
           <MetricCard
@@ -471,7 +471,7 @@ export const KubernetesPage: React.FC = () => {
                     const isPending = p.phase === 'Pending';
                     const isFailed = p.phase === 'Failed' || p.phase === 'CrashLoopBackOff';
                     const isRunning = p.phase === 'Running';
-                    const memPct = p.mem_limit_mb ? Math.min(100, (p.mem_usage_mb / p.mem_limit_mb) * 100) : 50;
+                    const memPct = p.mem_limit_mb ? Math.min(100, (p.mem_usage_mb / p.mem_limit_mb) * 100) : null;
 
                     return (
                       <tr key={p.name} className="hover:bg-[#181c23] transition-colors">
@@ -526,14 +526,16 @@ export const KubernetesPage: React.FC = () => {
                         <td className="px-6 py-4 font-mono text-xs">
                           <div className="flex items-center justify-between text-gray-300 mb-1">
                             <span>{p.mem_usage_mb} MB</span>
-                            <span className="text-[10px] text-gray-500">/ {p.mem_limit_mb || 512} MB</span>
+                            <span className="text-[10px] text-gray-500">/ {p.mem_limit_mb ? `${p.mem_limit_mb} MB` : 'limit unknown'}</span>
                           </div>
-                          <div className="w-24 bg-[#1e222a] rounded-full h-1.5 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${memPct > 85 ? 'bg-rose-500' : memPct > 65 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                              style={{ width: `${memPct}%` }}
-                            />
-                          </div>
+                          {memPct !== null && (
+                            <div className="w-24 bg-[#1e222a] rounded-full h-1.5 overflow-hidden" aria-label={`Memory limit used: ${memPct.toFixed(0)} percent`}>
+                              <div
+                                className={`h-full rounded-full ${memPct > 85 ? 'bg-rose-500' : memPct > 65 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                style={{ width: `${memPct}%` }}
+                              />
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );

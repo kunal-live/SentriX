@@ -364,7 +364,7 @@ export function ServerDetailPage() {
           <Cpu size={14} />
           <span>Top Processes</span>
           <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-white/20">
-            {processesData?.count ?? 7}
+            {processesData?.count ?? '—'}
           </span>
         </button>
 

@@ -10,7 +10,6 @@ import { DashboardsPage } from './features/dashboards/DashboardsPage';
 import { MetricsExplorerPage } from './features/metrics/MetricsExplorerPage';
 import { CentralLogsPage } from './features/logs/CentralLogsPage';
 import { TracesPage } from './features/traces/TracesPage';
-import { ServicesPage } from './features/services/ServicesPage';
 import { InfrastructurePage } from './features/infrastructure/InfrastructurePage';
 import { KubernetesPage } from './features/kubernetes/KubernetesPage';
 import { ContainersPage } from './features/containers/ContainersPage';
@@ -19,7 +18,6 @@ import { IncidentsPage } from './features/incidents/IncidentsPage';
 import { IncidentDetailPage } from './features/incidents/IncidentDetailPage';
 import { AlertRulesPage } from './features/alerts/AlertRulesPage';
 import { ChecksPage } from './features/checks/ChecksPage';
-import { RunbooksPage } from './features/automation/RunbooksPage';
 import { DatabasesPage } from './features/databases/DatabasesPage';
 import { NetworkPage } from './features/network/NetworkPage';
 import { SecurityCenterPage } from './features/security/SecurityCenterPage';
@@ -70,7 +68,7 @@ function App() {
             <Route path="/metrics" element={<Page><MetricsExplorerPage /></Page>} />
             <Route path="/logs" element={<Page><CentralLogsPage /></Page>} />
             <Route path="/traces" element={<Page><TracesPage /></Page>} />
-            <Route path="/services" element={<Page><ServicesPage /></Page>} />
+            <Route path="/services" element={<Navigate to="/traces" replace />} />
             <Route path="/infrastructure" element={<Page><InfrastructurePage /></Page>} />
 
             {/* Cloud & Workloads */}
@@ -87,7 +85,7 @@ function App() {
             <Route path="/forecast" element={<Page><DiskForecastPage /></Page>} />
             <Route path="/reports" element={<Page><WeeklyReportPage /></Page>} />
             <Route path="/account/security" element={<Page><AccountSecurityPage /></Page>} />
-            <Route path="/runbooks" element={<Page><RunbooksPage /></Page>} />
+            <Route path="/runbooks" element={<Navigate to="/incidents" replace />} />
 
             {/* Diagnostics & AI */}
             <Route path="/databases" element={<Page><DatabasesPage /></Page>} />

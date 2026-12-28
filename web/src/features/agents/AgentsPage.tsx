@@ -312,16 +312,16 @@ export const AgentsPage: React.FC = () => {
                     </td>
                     <td className="px-6 py-4">
                       <span className={`font-mono text-xs ${
-                        (agt.telemetry_lag_ms || 0) > 100 ? 'text-amber-400' : 'text-gray-400'
+                        agt.telemetry_lag_ms > 100 ? 'text-amber-400' : 'text-gray-400'
                       }`}>
-                        {agt.telemetry_lag_ms || 8} ms
+                        {Number.isFinite(agt.telemetry_lag_ms) ? `${agt.telemetry_lag_ms} ms` : '—'}
                       </span>
                     </td>
                     <td className="px-6 py-4 text-xs text-gray-400">
-                      {formatUptime(agt.uptime_seconds || 86400)}
+                      {Number.isFinite(agt.uptime_seconds) ? formatUptime(agt.uptime_seconds) : '—'}
                     </td>
                     <td className="px-6 py-4 text-xs text-gray-500">
-                      {agt.last_seen_at ? new Date(agt.last_seen_at).toLocaleTimeString() : 'Just now'}
+                      {agt.last_seen_at ? new Date(agt.last_seen_at).toLocaleTimeString() : '—'}
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">

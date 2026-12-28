@@ -14,7 +14,6 @@ import {
   AlertTriangle,
   BellRing,
   CheckCircle2,
-  Terminal,
   Database,
   Globe,
   Shield,
@@ -57,7 +56,6 @@ export const navSections: NavSection[] = [
       { path: '/metrics', label: 'Metrics Explorer', icon: Activity },
       { path: '/logs', label: 'Central Logs', icon: FileText },
       { path: '/traces', label: 'Distributed Tracing', icon: GitCommit },
-      { path: '/services', label: 'Services Catalog', icon: Layers },
       { path: '/infrastructure', label: 'Host Topology', icon: Cpu },
     ],
   },
@@ -77,7 +75,6 @@ export const navSections: NavSection[] = [
       { path: '/incidents', label: 'Incidents', icon: AlertTriangle, badge: 'incidents' },
       { path: '/alerts', label: 'Alert Rules', icon: BellRing },
       { path: '/checks', label: 'Health Checks', icon: CheckCircle2 },
-      { path: '/runbooks', label: 'Runbook Automation', icon: Terminal },
     ],
   },
   {
@@ -399,7 +396,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
         {/* Sidebar Footer: System heartbeat & status */}
         <div className="p-4 border-t border-border space-y-3 bg-background/40">
-          <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-surface/50 border border-border">
+          <div className="flex items-center px-2 py-1.5 bg-surface/50 border border-border">
             <div className="flex items-center gap-2 text-xs">
               <span
                 className={`w-2 h-2 rounded-full ${wsStatus === 'connected'
@@ -411,9 +408,6 @@ export function Layout({ children }: { children: ReactNode }) {
                 {wsStatus === 'connected' ? 'WS STREAM' : 'POLLING'}
               </span>
             </div>
-            <span className="text-[10px] font-mono text-healthy bg-healthy/10 px-1.5 py-0.5 rounded border border-healthy/20">
-              99.98% SLA
-            </span>
           </div>
 
           <div className="flex items-center justify-between text-xs px-1">

@@ -225,14 +225,14 @@ export function NetworkPage() {
         />
         <MetricCard
           title="Active TCP Connections"
-          value={data ? (data.tcp_metrics?.total_connections?.toLocaleString() ?? '4,820') : '4,820'}
-          subtitle={data ? `${data.tcp_metrics?.retransmit_rate_percent ?? 0.08}% Retransmit Rate` : 'Mesh Sockets'}
+          value={data?.tcp_metrics?.total_connections?.toLocaleString() ?? '—'}
+          subtitle={data?.tcp_metrics?.retransmit_rate_percent != null ? `${data.tcp_metrics.retransmit_rate_percent}% Retransmit Rate` : 'Awaiting TCP telemetry'}
           icon={<Layers size={18} className="text-primary-light" />}
         />
         <MetricCard
           title="DNS P99 Lookup Latency"
-          value={data ? `${data.dns_metrics?.p99_latency_ms ?? 6.10} ms` : '6.10 ms'}
-          subtitle={data ? `${data.dns_metrics?.queries_per_sec ?? 840} queries/s • ${data.dns_metrics?.failure_rate_percent ?? 0.02}% fail` : 'CoreDNS'}
+          value={data?.dns_metrics?.p99_latency_ms != null ? `${data.dns_metrics.p99_latency_ms} ms` : '—'}
+          subtitle={data?.dns_metrics ? `${data.dns_metrics.queries_per_sec ?? '—'} queries/s • ${data.dns_metrics.failure_rate_percent ?? '—'}% fail` : 'Awaiting DNS telemetry'}
           icon={<Globe size={18} className="text-healthy" />}
         />
         <MetricCard
