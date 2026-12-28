@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Users as UsersIcon, Plus, Trash2, Shield, UserCheck, Key, Mail, Calendar, Clock, AlertCircle } from 'lucide-react';
 import { fetchJSON, mutateJSON } from '../../lib/api';
@@ -21,12 +21,14 @@ export function UsersPage() {
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'ADMIN' | 'OPERATOR' | 'VIEWER'>('VIEWER');
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const { data: users, isLoading } = useQuery<UserItem[]>({
     queryKey: ['users'],
     queryFn: () => fetchJSON<UserItem[]>('/users'),
   });
+  const memberToDelete = users?.find((member) => member.id === deleteConfirmId);
 
   const createMutation = useMutation({
     mutationFn: (body: { email: string; password: string; role: string }) =>
@@ -49,8 +51,25 @@ export function UsersPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
       setDeleteConfirmId(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.message || 'Failed to remove team member');
     },
   });
+
+  useEffect(() => {
+    if (!modalOpen && !deleteConfirmId) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || createMutation.isPending || deleteMutation.isPending) return;
+      setModalOpen(false);
+      setDeleteConfirmId(null);
+      setErrorMsg(null);
+      setDeleteError(null);
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [modalOpen, deleteConfirmId, createMutation.isPending, deleteMutation.isPending]);
 
   function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -89,7 +108,7 @@ export function UsersPage() {
               setModalOpen(true);
               setErrorMsg(null);
             }}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-primary via-primary to-primary-hover hover:opacity-95 text-xs font-semibold text-white shadow-glow-primary transition-all duration-200 active:scale-95"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-primary via-primary to-primary-hover hover:opacity-95 text-xs font-semibold text-black shadow-glow-primary transition-all duration-200 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <Plus size={14} />
             <span>Add Member</span>
@@ -174,7 +193,10 @@ export function UsersPage() {
                       <td className="py-4 px-5 text-right">
                         {currentUser?.role === 'ADMIN' && !isCurrent && (
                           <button
-                            onClick={() => setDeleteConfirmId(u.id)}
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteConfirmId(u.id);
+                            }}
                             className="p-1.5 rounded-lg text-muted hover:text-critical hover:bg-critical/10 transition-colors"
                             title="Remove member"
                           >
@@ -193,16 +215,24 @@ export function UsersPage() {
 
       {/* Add User Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-          <div className="bg-surface border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !createMutation.isPending) setModalOpen(false);
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-labelledby="invite-user-title" className="bg-surface border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between px-6 py-5 border-b border-border bg-surface-highlight/30">
               <div className="flex items-center gap-2.5">
                 <UserCheck size={18} className="text-primary-light" />
-                <h3 className="font-bold text-white text-base">Invite Team Member</h3>
+                <h3 id="invite-user-title" className="font-bold text-white text-base">Invite Team Member</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close invite dialog"
+                disabled={createMutation.isPending}
                 onClick={() => setModalOpen(false)}
-                className="text-muted hover:text-white transition-colors"
+                className="p-1 text-muted hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
               >
                 ✕
               </button>
@@ -262,6 +292,7 @@ export function UsersPage() {
               <div className="pt-3 flex justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={createMutation.isPending}
                   onClick={() => setModalOpen(false)}
                   className="px-4 py-2 rounded-xl bg-surface border border-border text-xs text-muted hover:text-white transition-colors"
                 >
@@ -270,7 +301,7 @@ export function UsersPage() {
                 <button
                   type="submit"
                   disabled={createMutation.isPending}
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-hover text-xs font-semibold text-white transition-colors shadow-glow-primary"
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-hover text-xs font-semibold text-black transition-colors shadow-glow-primary disabled:opacity-50"
                 >
                   {createMutation.isPending ? 'Creating...' : 'Create Account'}
                 </button>
@@ -282,23 +313,47 @@ export function UsersPage() {
 
       {/* Delete User Confirmation */}
       {deleteConfirmId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-          <div className="bg-surface border border-border rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center gap-3 text-critical">
-              <AlertCircle size={24} />
-              <h3 className="font-bold text-white text-base">Remove Team Member?</h3>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !deleteMutation.isPending) setDeleteConfirmId(null);
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-labelledby="remove-user-title" className="bg-surface border border-border rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3 text-critical">
+                <AlertCircle size={24} />
+                <h3 id="remove-user-title" className="font-bold text-white text-base">Remove Team Member?</h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close remove member dialog"
+                disabled={deleteMutation.isPending}
+                onClick={() => setDeleteConfirmId(null)}
+                className="p-1 text-muted hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
+              >
+                ✕
+              </button>
             </div>
             <p className="text-xs text-muted">
-              This will revoke all active JWT tokens and sessions for this user immediately.
+              This will disable {memberToDelete?.email ?? 'this account'} and revoke all active sessions immediately. The member will be removed from this active list.
             </p>
+            {deleteError && (
+              <div role="alert" className="p-3 border border-critical/40 bg-critical/10 text-critical text-xs">
+                {deleteError}
+              </div>
+            )}
             <div className="flex justify-end gap-2.5 pt-2">
               <button
+                type="button"
+                disabled={deleteMutation.isPending}
                 onClick={() => setDeleteConfirmId(null)}
                 className="px-4 py-2 rounded-xl bg-surface border border-border text-xs text-muted hover:text-white transition-colors"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={() => deleteMutation.mutate(deleteConfirmId)}
                 disabled={deleteMutation.isPending}
                 className="px-4 py-2 rounded-xl bg-critical hover:bg-critical/80 text-xs font-semibold text-white transition-colors"

@@ -96,6 +96,11 @@
     color: #000000;
   }
 
+  /* Primary gradients use white stops too, so their white labels need dark ink. */
+  [class~="bg-gradient-to-r"][class~="from-primary"][class~="text-white"] {
+    color: #000000;
+  }
+
   /* Neutralize legacy slate tints to pure monochrome */
   .text-slate-300 {
     color: #d4d4d4;

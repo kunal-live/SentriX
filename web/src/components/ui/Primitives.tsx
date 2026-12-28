@@ -1,4 +1,4 @@
-import React, { ReactNode } from 'react';
+import React, { ReactNode, useEffect } from 'react';
 import { AlertCircle, CheckCircle2, Info, AlertTriangle, LucideIcon } from 'lucide-react';
 
 export type BadgeVariant = 'healthy' | 'warning' | 'critical' | 'neutral' | 'primary' | 'mono';
@@ -185,6 +185,15 @@ export function ConfirmDialog({
   onCancel: () => void;
   loading?: boolean;
 }) {
+  useEffect(() => {
+    if (!isOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !loading) onCancel();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, loading, onCancel]);
+
   if (!isOpen) return null;
 
   let btnColor = 'bg-critical hover:bg-critical/80 text-white';
@@ -192,11 +201,27 @@ export function ConfirmDialog({
   if (confirmVariant === 'warning') btnColor = 'bg-warning hover:bg-warning/80 text-black font-bold';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="bg-surface border border-border rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl">
-        <div className="flex items-center gap-3 text-white">
-          <AlertTriangle size={20} className="text-warning flex-shrink-0" />
-          <h3 className="font-bold text-white text-base">{title}</h3>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !loading) onCancel();
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title" className="bg-surface border border-border rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl">
+        <div className="flex items-center justify-between gap-3 text-white">
+          <div className="flex items-center gap-3">
+            <AlertTriangle size={20} className="text-warning flex-shrink-0" />
+            <h3 id="confirm-dialog-title" className="font-bold text-white text-base">{title}</h3>
+          </div>
+          <button
+            type="button"
+            aria-label="Close confirmation dialog"
+            onClick={onCancel}
+            disabled={loading}
+            className="p-1 text-muted hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
+          >
+            ✕
+          </button>
         </div>
         <p className="text-xs text-muted leading-relaxed">{message}</p>
         <div className="flex justify-end gap-2.5 pt-2">

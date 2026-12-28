@@ -377,6 +377,7 @@ func main() {
 					r.Get("/users", auth.HandleListUsers(pool))
 					r.Post("/users", auth.HandleCreateUser(pool))
 					r.Post("/users/invite", auth.HandleCreateUser(pool))
+					r.Delete("/users/{userID}", auth.HandleDeleteUser(pool))
 
 					r.Post("/agents/enrollment-tokens", agents.HandleCreateEnrollmentToken(pool))
 					r.Get("/agents/enrollment-tokens", agents.HandleListEnrollmentTokens(pool))
