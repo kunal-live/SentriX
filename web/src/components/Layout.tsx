@@ -26,6 +26,8 @@ import {
   Search,
   ChevronRight,
   ChevronDown,
+  Menu,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useRealtime } from '../hooks/useRealtime';
@@ -109,6 +111,20 @@ export function Layout({ children }: { children: ReactNode }) {
   const { data: summary, isLoading: isSummaryLoading, isError: isSummaryError } = useDashboardSummary();
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [mobileNavOpen]);
 
   // Global keyboard shortcut to summon command palette anywhere
   useEffect(() => {
@@ -210,9 +226,21 @@ export function Layout({ children }: { children: ReactNode }) {
   });
 
   return (
-    <div className="flex h-screen bg-background ambient-mesh text-text font-sans overflow-hidden">
+    <div className="flex h-screen min-h-0 bg-background ambient-mesh text-text font-sans overflow-hidden">
+      {mobileNavOpen && (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setMobileNavOpen(false)}
+          className="fixed inset-0 z-30 bg-black/70 lg:hidden"
+        />
+      )}
       {/* Sleek Obsidian Sidebar */}
-      <aside className="w-64 glass-panel border-r border-border flex flex-col z-20 select-none">
+      <aside
+        id="primary-navigation"
+        aria-label="Primary navigation"
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col glass-panel border-r border-border select-none transition-transform duration-200 lg:static lg:z-20 lg:translate-x-0 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      >
         {/* Logo & Platform Info */}
         <div className="p-5 border-b border-border flex items-center justify-between">
           <Link to="/" className="flex items-center gap-3 group">
@@ -293,6 +321,7 @@ export function Layout({ children }: { children: ReactNode }) {
                         <Link
                           key={item.path}
                           to={item.path}
+                          onClick={() => setMobileNavOpen(false)}
                           className={`flex items-center justify-between px-2.5 py-1.5 text-xs font-medium transition-all group relative ${isActive
                             ? 'bg-white text-black font-semibold border border-white'
                             : 'text-muted hover:text-white hover:bg-surface-highlight border border-transparent hover:border-border'
@@ -416,14 +445,24 @@ export function Layout({ children }: { children: ReactNode }) {
       {/* Main Container */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Modern Top Header Bar */}
-        <header className="h-16 glass-panel border-b border-border px-8 flex items-center justify-between z-10">
+        <header className="h-16 shrink-0 glass-panel border-b border-border px-4 sm:px-6 lg:px-8 flex items-center gap-3 justify-between z-10">
           {/* Breadcrumb & Current Context */}
-          <div className="flex items-center gap-2.5 text-sm">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 text-sm">
+            <button
+              type="button"
+              aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileNavOpen}
+              aria-controls="primary-navigation"
+              onClick={() => setMobileNavOpen((open) => !open)}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center border border-border text-white hover:bg-surface-highlight focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary lg:hidden"
+            >
+              {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
             <Link to="/" className="text-muted hover:text-white transition-colors font-medium">
               SentriX
             </Link>
-            <ChevronRight size={14} className="text-muted/60" />
-            <span className="font-semibold text-white tracking-tight">
+            <ChevronRight size={14} className="shrink-0 text-muted/60" />
+            <span className="truncate font-semibold text-white tracking-tight">
               {currentNav?.label || 'Workstation'}
             </span>
           </div>
@@ -488,13 +527,14 @@ export function Layout({ children }: { children: ReactNode }) {
             <Link
               to={statusBadge.to}
               title={`System Status: ${statusBadge.label}. Click to investigate.`}
+              aria-label={`System Status: ${statusBadge.label}. Click to investigate.`}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-semibold border transition-all shadow-sm ${statusBadge.bgColor}`}
             >
               <statusBadge.icon
                 size={13}
                 className={`${statusBadge.iconColor} ${statusBadge.pulse ? 'animate-pulse' : ''}`}
               />
-              <span className="tracking-tight">{statusBadge.label}</span>
+              <span className="hidden sm:inline tracking-tight">{statusBadge.label}</span>
               {statusBadge.subtext && (
                 <span className="text-[10px] uppercase tracking-wider px-1 py-0.2 rounded bg-black/30 opacity-90">
                   {statusBadge.subtext}
@@ -505,7 +545,7 @@ export function Layout({ children }: { children: ReactNode }) {
         </header>
 
         {/* Scrollable Workstation Canvas */}
-        <main className="flex-1 overflow-y-auto p-8 relative">
+        <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 relative">
           {children}
         </main>
       </div>

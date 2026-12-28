@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../api/client';
 import { 
-  Box, Cpu, HardDrive, RefreshCw, Activity, ArrowDownLeft, ArrowUpRight, 
-  RotateCw, AlertTriangle, CheckCircle2, Search, Filter, Server,
-  Terminal, Copy, Check
+  Box, Cpu, HardDrive, RefreshCw, ArrowDownLeft, ArrowUpRight,
+  RotateCw, AlertTriangle, Search, Server,
+  Terminal, Copy, Check, X
 } from 'lucide-react';
 import { MetricCard, EmptyState, LoadingState } from '../../components/ui/Primitives';
 
@@ -29,20 +29,29 @@ type float64 = number;
 export const ContainersPage: React.FC = () => {
   const [containers, setContainers] = useState<DockerContainer[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [copiedDockerCmd, setCopiedDockerCmd] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const guideButtonRef = useRef<HTMLButtonElement>(null);
+  const guideDialogRef = useRef<HTMLDivElement>(null);
 
   const fetchContainers = async () => {
+    setLoadError(null);
+    setRefreshing(true);
     try {
-      setLoading(true);
       const res = await api.get('/containers');
-      setContainers(res.data);
-    } catch (err) {
-      console.error('Failed to load containers', err);
+      setContainers(Array.isArray(res.data) ? res.data : []);
+      setLastUpdated(new Date());
+    } catch {
+      setLoadError('SentriX could not load container data. Check the server connection and retry.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -50,13 +59,60 @@ export const ContainersPage: React.FC = () => {
     fetchContainers();
   }, []);
 
-  const formatBytes = (bytes: number) => {
-    if (!bytes) return '0 MB';
-    const mb = bytes / (1024 * 1024);
-    if (mb >= 1024) {
-      return (mb / 1024).toFixed(1) + ' GB';
+  useEffect(() => {
+    if (!showGuideModal) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    guideDialogRef.current?.querySelector<HTMLElement>('button')?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowGuideModal(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !guideDialogRef.current) return;
+
+      const focusable = Array.from(guideDialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      ));
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = originalOverflow;
+      previousFocus?.focus();
+    };
+  }, [showGuideModal]);
+
+  const copyInstallCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(`curl -sSL ${window.location.origin}/install.sh | sudo bash -s -- --token YOUR_TOKEN --enable-docker`);
+      setCopyError(false);
+      setCopiedDockerCmd(true);
+      window.setTimeout(() => setCopiedDockerCmd(false), 2000);
+    } catch {
+      setCopyError(true);
     }
-    return Math.round(mb) + ' MB';
+  };
+
+  const formatBytes = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    const value = bytes / (1024 ** unitIndex);
+    return `${value >= 100 || unitIndex === 0 ? Math.round(value) : value.toFixed(1)} ${units[unitIndex]}`;
   };
 
   const filtered = containers.filter(c => {
@@ -70,7 +126,9 @@ export const ContainersPage: React.FC = () => {
   const totalCPU = containers.reduce((acc, c) => acc + c.cpu_usage_pct, 0);
   const totalMem = containers.reduce((acc, c) => acc + c.memory_usage_bytes, 0);
   const runningCount = containers.filter(c => c.status === 'RUNNING').length;
-  const oomKillsCount = containers.filter(c => c.oom_killed || c.restart_count > 0).length;
+  const restartEvents = containers.reduce((total, container) => total + container.restart_count, 0);
+  const oomKilledCount = containers.filter(container => container.oom_killed).length;
+  const statusOptions = ['ALL', ...Array.from(new Set(containers.map(container => container.status).filter(Boolean))).sort()];
 
   return (
     <div className="space-y-6">
@@ -84,11 +142,12 @@ export const ContainersPage: React.FC = () => {
             </span>
           </div>
           <p className="text-sm text-gray-400 mt-1 max-w-4xl leading-6">
-            Real-time telemetry, OOM kill tracking, CPU/memory saturation, and container lifecycle across infrastructure hosts.
+            Inspect container resource usage, lifecycle state, and restart history across infrastructure hosts.
           </p>
         </div>
         <div className="flex w-full xl:w-auto flex-wrap items-center gap-3">
           <button
+            ref={guideButtonRef}
             onClick={() => setShowGuideModal(true)}
             className="inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap px-3.5 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-xl shadow-glow-primary transition-all"
           >
@@ -96,17 +155,19 @@ export const ContainersPage: React.FC = () => {
             <span>Docker Ingestion Guide</span>
           </button>
           <button
-            onClick={fetchContainers}
+            onClick={() => void fetchContainers()}
+            disabled={refreshing}
+            aria-busy={refreshing}
             className="inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap px-3 py-2 bg-[#1b1e24] hover:bg-[#252932] border border-[#2e3440] text-gray-300 text-sm font-medium rounded-lg transition-colors"
           >
-            <RefreshCw className="w-4 h-4" />
-            Refresh
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Refreshing' : 'Refresh'}
           </button>
         </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-4 items-stretch">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
         <MetricCard
           title="Active Containers"
           value={runningCount}
@@ -114,9 +175,9 @@ export const ContainersPage: React.FC = () => {
           icon={<Box className="w-5 h-5 text-cyan-400" />}
         />
         <MetricCard
-          title="Aggregate CPU Saturation"
+          title="Summed Container CPU"
           value={`${totalCPU.toFixed(1)}%`}
-          subtitle="Across Host Cores"
+          subtitle="Sum of reported container percentages"
           icon={<Cpu className="w-5 h-5 text-white" />}
         />
         <MetricCard
@@ -126,33 +187,50 @@ export const ContainersPage: React.FC = () => {
           icon={<HardDrive className="w-5 h-5 text-emerald-400" />}
         />
         <MetricCard
-          title="Restarts / Unstable"
-          value={oomKillsCount}
-          subtitle="CrashLoop or OOM Events"
+          title="Restart Events"
+          value={restartEvents}
+          subtitle={`${oomKilledCount} containers OOM-killed`}
           icon={<AlertTriangle className="w-5 h-5 text-amber-400" />}
         />
       </div>
+
+      {lastUpdated && (
+        <p className="-mt-3 text-right text-[11px] font-mono text-muted" aria-live="polite">
+          {refreshing ? 'Refreshing container data…' : `Updated ${lastUpdated.toLocaleTimeString()}`}
+        </p>
+      )}
+
+      {loadError && lastUpdated && (
+        <div role="alert" className="flex flex-col gap-2 border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning sm:flex-row sm:items-center sm:justify-between">
+          <span>{loadError} Showing the last successful snapshot.</span>
+          <button type="button" onClick={() => void fetchContainers()} className="min-h-10 shrink-0 border border-warning/50 px-3 text-xs font-semibold text-warning hover:bg-warning/10">
+            Retry refresh
+          </button>
+        </div>
+      )}
 
       {/* Search & Filter Bar */}
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between bg-[#13161b] p-3 rounded-xl border border-[#232730]">
         <div className="relative w-full sm:flex-1 sm:max-w-md">
           <Search className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
-            type="text"
+            type="search"
+            aria-label="Search containers by name, image, or host"
             placeholder="Search by container name, image, or host..."
             value={search}
             onChange={e => setSearch(e.target.value)}
-            className="w-full bg-[#181c23] border border-[#2e3440] rounded-lg pl-9 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500 transition-colors"
+            className="min-h-11 w-full bg-[#181c23] border border-[#2e3440] pl-9 pr-3 py-1.5 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-500 transition-colors"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-          {['ALL', 'RUNNING', 'EXITED'].map(st => (
+        <div role="group" aria-label="Filter containers by status" className="flex flex-wrap items-center gap-2 sm:justify-end">
+          {statusOptions.map(st => (
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              aria-pressed={statusFilter === st}
+              className={`min-h-10 px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                 statusFilter === st
-                  ? 'bg-cyan-600 text-white'
+                  ? 'bg-cyan-500 text-black'
                   : 'bg-[#181c23] text-gray-400 hover:text-white border border-[#2e3440]'
               }`}
             >
@@ -164,18 +242,32 @@ export const ContainersPage: React.FC = () => {
 
       {/* Container Cards Grid */}
       {loading ? (
-        <LoadingState message="Polling container cgroups and network sockets..." />
+        <LoadingState message="Loading container inventory and resource data…" />
+      ) : loadError && !lastUpdated ? (
+        <EmptyState
+          title="Container data unavailable"
+          description={loadError}
+          actionLabel="Try again"
+          onAction={() => void fetchContainers()}
+        />
       ) : filtered.length === 0 ? (
         <EmptyState
-          title="No Containers Found"
-          description="No Docker or OCI containers match your active filter."
+          title={containers.length === 0 ? 'No container data received' : 'No containers match'}
+          description={containers.length === 0
+            ? 'No container telemetry has reached this SentriX server yet. Connect an agent or open the ingestion guide to get started.'
+            : 'Try another status or search term, or clear the filters to see the full inventory.'}
+          actionLabel={containers.length === 0 ? 'Open ingestion guide' : 'Clear filters'}
+          onAction={() => {
+            if (containers.length === 0) setShowGuideModal(true);
+            else { setSearch(''); setStatusFilter('ALL'); }
+          }}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map(c => {
             const memPct = Math.round((c.memory_usage_bytes / c.memory_limit_bytes) * 100) || 0;
             return (
-              <div key={c.id} className="bg-[#13161b] border border-[#232730] hover:border-[#2e3440] rounded-xl p-5 space-y-4 shadow-xl transition-all">
+              <div key={c.id} className="flex h-full flex-col bg-[#13161b] border border-[#232730] hover:border-[#2e3440] p-5 space-y-4 transition-colors">
                 <div className="flex items-start justify-between gap-2">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
@@ -188,10 +280,12 @@ export const ContainersPage: React.FC = () => {
                       {c.image}
                     </div>
                   </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase ${
+                  <span className={`px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase ${
                     c.status === 'RUNNING'
                       ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                      : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                      : c.status === 'EXITED'
+                        ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                        : 'bg-white/5 text-gray-300 border border-white/15'
                   }`}>
                     {c.status}
                   </span>
@@ -244,13 +338,13 @@ export const ContainersPage: React.FC = () => {
 
                 {/* Network & Restarts */}
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#1e222a] text-xs">
-                  <div className="flex items-center gap-1 text-gray-400">
+                  <div className="flex items-center gap-1 text-gray-400" aria-label={`Received ${formatBytes(c.net_rx_bytes)} total`}>
                     <ArrowDownLeft className="w-3 h-3 text-cyan-400" />
-                    <span className="font-mono text-gray-300">{formatBytes(c.net_rx_bytes)}</span>
+                    <span className="font-mono text-gray-300">RX total {formatBytes(c.net_rx_bytes)}</span>
                   </div>
-                  <div className="flex items-center gap-1 text-gray-400">
+                  <div className="flex items-center gap-1 text-gray-400" aria-label={`Sent ${formatBytes(c.net_tx_bytes)} total`}>
                     <ArrowUpRight className="w-3 h-3 text-blue-400" />
-                    <span className="font-mono text-gray-300">{formatBytes(c.net_tx_bytes)}</span>
+                    <span className="font-mono text-gray-300">TX total {formatBytes(c.net_tx_bytes)}</span>
                   </div>
                 </div>
 
@@ -273,18 +367,25 @@ export const ContainersPage: React.FC = () => {
 
       {/* Docker / Container Ingestion Modal */}
       {showGuideModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
-          <div role="dialog" aria-modal="true" aria-labelledby="docker-guide-title" className="glass-card rounded-2xl p-4 sm:p-6 border border-cyan-500/40 shadow-glow-primary max-w-xl w-full max-h-[90vh] overflow-y-auto space-y-5">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-150"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowGuideModal(false);
+          }}
+        >
+          <div ref={guideDialogRef} role="dialog" aria-modal="true" aria-labelledby="docker-guide-title" className="glass-card p-4 sm:p-6 border border-cyan-500/40 max-w-xl w-full max-h-[90vh] overflow-y-auto space-y-5">
             <div className="flex items-center justify-between">
               <h2 id="docker-guide-title" className="min-w-0 text-base sm:text-lg font-bold text-white flex items-center gap-2">
                 <Terminal className="w-5 h-5 text-cyan-400" />
                 <span>Docker Container Telemetry Ingestion</span>
               </h2>
               <button
+                type="button"
+                aria-label="Close ingestion guide"
                 onClick={() => setShowGuideModal(false)}
-                className="text-gray-400 hover:text-white text-sm"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
               >
-                ✕
+                <X size={18} />
               </button>
             </div>
 
@@ -292,29 +393,34 @@ export const ContainersPage: React.FC = () => {
               SentriX ingests container statistics directly from Docker engine socket (<code className="text-cyan-300">/var/run/docker.sock</code>) via the SentriX Agent or via standalone cAdvisor.
             </p>
 
+            {window.location.protocol !== 'https:' && (
+              <p className="border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning" role="note">
+                This server is using HTTP. Keep installation traffic on a trusted private network, or enable HTTPS before exposing the server publicly.
+              </p>
+            )}
+
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-mono text-gray-400">Method A: Run with Host SentriX Agent</label>
+                <p className="text-xs font-mono text-gray-400">Agent install (from this SentriX server)</p>
                 <div className="flex items-center justify-between p-3 rounded-xl bg-[#0e1116] border border-[#232730] font-mono text-xs text-gray-200 mt-1">
-                  <code className="truncate mr-2">curl -sSL http://169.58.138.136:8080/install.sh | sudo bash -s -- --token YOUR_TOKEN --enable-docker</code>
+                  <code className="min-w-0 flex-1 mr-2 break-all">{`curl -sSL ${window.location.origin}/install.sh | sudo bash -s -- --token YOUR_TOKEN --enable-docker`}</code>
                   <button
-                    onClick={() => {
-                      navigator.clipboard.writeText('curl -sSL http://169.58.138.136:8080/install.sh | sudo bash -s -- --token YOUR_TOKEN --enable-docker');
-                      setCopiedDockerCmd(true);
-                      setTimeout(() => setCopiedDockerCmd(false), 2000);
-                    }}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shrink-0"
+                    type="button"
+                    onClick={() => void copyInstallCommand()}
+                    aria-label={copiedDockerCmd ? 'Install command copied' : 'Copy install command'}
+                    className="flex min-h-10 shrink-0 items-center gap-1 px-3 bg-cyan-600 hover:bg-cyan-500 text-black text-xs font-semibold"
                   >
                     {copiedDockerCmd ? <Check size={13} /> : <Copy size={13} />}
                     <span>{copiedDockerCmd ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
+                {copyError && <p role="alert" className="mt-1 text-xs text-warning">Clipboard access was blocked. Select and copy the command above.</p>}
               </div>
 
               <div>
-                <label className="text-xs font-mono text-gray-400">Method B: Direct HTTP Ingestion API</label>
+                <p className="text-xs font-mono text-gray-400">Direct container ingestion API</p>
                 <pre className="p-3 rounded-xl bg-[#0e1116] border border-[#232730] font-mono text-[11px] text-gray-300 overflow-x-auto mt-1">
-{`curl -X POST http://169.58.138.136:8080/api/v1/containers/ingest \\
+{`curl -X POST ${window.location.origin}/api/v1/containers/ingest \\
   -H "Content-Type: application/json" \\
   -d '[{"name":"my-app","image":"node:20","cpu_usage_pct":12.5,"memory_usage_bytes":134217728,"status":"RUNNING"}]'`}
                 </pre>
@@ -323,8 +429,9 @@ export const ContainersPage: React.FC = () => {
 
             <div className="flex justify-end pt-2">
               <button
+                type="button"
                 onClick={() => setShowGuideModal(false)}
-                className="px-4 py-2 rounded-xl bg-surface hover:bg-[#20242c] text-white text-xs font-semibold border border-border"
+                className="min-h-11 px-4 py-2 bg-surface hover:bg-[#20242c] text-white text-xs font-semibold border border-border"
               >
                 Done
               </button>
