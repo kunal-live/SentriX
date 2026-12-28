@@ -40,6 +40,8 @@ services:
       PORT: "8080"
       SENTRIX_ENV: production
       JWT_SECRET: ${JWT_SECRET:-}
+      SENTRIX_ADMIN_EMAIL: ${SENTRIX_ADMIN_EMAIL:-admin@sentrix.local}
+      SENTRIX_ADMIN_PASSWORD: ${SENTRIX_ADMIN_PASSWORD:-}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:8080}
       SENTRIX_WEB_DIR: /app/web
       SENTRIX_MIGRATIONS_DIR: /app/migrations
