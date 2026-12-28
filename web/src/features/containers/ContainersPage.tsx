@@ -116,11 +116,17 @@ export const ContainersPage: React.FC = () => {
   };
 
   const filtered = containers.filter(c => {
-    const matchesSearch = c.name.toLowerCase().includes(search.toLowerCase()) || 
+    const matchesSearch = c.name.toLowerCase().includes(search.toLowerCase()) ||
                           c.image.toLowerCase().includes(search.toLowerCase()) ||
                           c.server_name.toLowerCase().includes(search.toLowerCase());
     const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
     return matchesSearch && matchesStatus;
+  }).sort((a, b) => {
+    const priority = (container: DockerContainer) =>
+      (container.oom_killed ? 3 : 0) +
+      (container.status === 'RUNNING' ? 0 : 2) +
+      (container.restart_count > 0 ? 1 : 0);
+    return priority(b) - priority(a) || b.cpu_usage_pct - a.cpu_usage_pct;
   });
 
   const totalCPU = containers.reduce((acc, c) => acc + c.cpu_usage_pct, 0);
