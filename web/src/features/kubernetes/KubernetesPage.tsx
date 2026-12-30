@@ -104,8 +104,6 @@ export const KubernetesPage: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [namespaceFilter, setNamespaceFilter] = useState('ALL');
-  const [showDeployModal, setShowDeployModal] = useState(false);
-  const [copiedDeployCmd, setCopiedDeployCmd] = useState(false);
 
   const formatGB = (bytes: number) => {
     return (bytes / (1024 * 1024 * 1024)).toFixed(0) + ' GB';
@@ -140,14 +138,6 @@ export const KubernetesPage: React.FC = () => {
   const totalRestarts = pods.reduce((acc, p) => acc + (p.restart_count || 0), 0);
   const totalOOM = pods.filter(p => p.oom_killed).length;
 
-  const deployCommand = `kubectl apply -f ${window.location.origin}/deploy/sentrix-daemonset.yaml`;
-
-  const copyDeploy = () => {
-    navigator.clipboard.writeText(deployCommand);
-    setCopiedDeployCmd(true);
-    setTimeout(() => setCopiedDeployCmd(false), 2000);
-  };
-
   return (
     <div className="space-y-6">
       {query.isError && (
@@ -181,13 +171,6 @@ export const KubernetesPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowDeployModal(true)}
-            className="flex items-center gap-2 px-3.5 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-xl shadow-glow-primary transition-all"
-          >
-            <Terminal className="w-4 h-4" />
-            <span>Deploy K8s Collector</span>
-          </button>
           <button
             onClick={fetchK8sData}
             className="flex items-center gap-2 px-3 py-2 bg-[#1b1e24] hover:bg-[#252932] border border-[#2e3440] text-gray-300 text-xs font-medium rounded-xl transition-colors"
@@ -570,61 +553,6 @@ export const KubernetesPage: React.FC = () => {
       )}
 
       {/* Deploy K8s Collector Modal */}
-      {showDeployModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="glass-card rounded-2xl p-6 border border-primary/40 shadow-glow-primary max-w-xl w-full space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Terminal className="w-5 h-5 text-primary-light" />
-                <span>Deploy SentriX Kubernetes Collector</span>
-              </h2>
-              <button
-                onClick={() => setShowDeployModal(false)}
-                className="text-gray-400 hover:text-white text-sm"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-xs text-muted leading-relaxed">
-              Run this 1-line command in your cluster to deploy the SentriX Collector DaemonSet. It automatically discovers pods, nodes, restarts, OOM events, and cAdvisor resource utilization, streaming telemetry securely to this SentriX server.
-            </p>
-
-            <div className="space-y-2">
-              <label className="text-xs font-mono text-gray-400">Kubernetes One-Liner Manifest</label>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-[#0e1116] border border-[#232730] font-mono text-xs text-gray-200">
-                <code className="truncate mr-2">{deployCommand}</code>
-                <button
-                  onClick={copyDeploy}
-                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold shrink-0"
-                >
-                  {copiedDeployCmd ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedDeployCmd ? 'Copied!' : 'Copy'}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-[#14171e] border border-border/70 space-y-2 text-xs text-gray-300 font-mono">
-              <div className="text-[11px] text-primary-light font-bold">What this DaemonSet provides:</div>
-              <ul className="list-disc list-inside space-y-1 text-[11px] text-gray-400">
-                <li>Non-invasive read-only cluster role for node & pod metrics</li>
-                <li>Zero binary footprint: uses native kubelet summary API</li>
-                <li>Automatic detection of CrashLoopBackOff, OOMKilled, and scheduling backpressure</li>
-                <li>Real-time sync interval: 15 seconds</li>
-              </ul>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setShowDeployModal(false)}
-                className="px-4 py-2 rounded-xl bg-surface hover:bg-[#20242c] text-white text-xs font-semibold border border-border"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

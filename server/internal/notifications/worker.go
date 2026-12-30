@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sentrix/server/internal/security"
 )
 
 type jobRow struct {
@@ -212,27 +212,10 @@ func sendWebhook(ctx context.Context, url string, payload []byte, deliveryID str
 		req.Header.Set("X-SentriX-Delivery-ID", deliveryID)
 	}
 
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, _, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
-			if err != nil {
-				return nil, err
-			}
-			for _, ip := range ips {
-				if isDisallowedIP(ip) {
-					return nil, fmt.Errorf("SSRF protection blocked dial to %s (%s)", host, ip)
-				}
-			}
-			return dialer.DialContext(ctx, network, addr)
-		},
+	client := &http.Client{
+		Transport:     &http.Transport{DialContext: security.DialPublic, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-
-	client := &http.Client{Transport: transport}
 
 	resp, err := client.Do(req)
 	if err != nil {

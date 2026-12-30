@@ -116,7 +116,7 @@ interface NetworkDiagnostics {
 }
 
 export function NetworkPage() {
-  const [tab, setTab] = useState<'topology' | 'heatmap' | 'bandwidth' | 'sockets'>('topology');
+  const [tab, setTab] = useState<'topology' | 'heatmap' | 'sockets'>('topology');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ['network-diagnostics'],
@@ -168,8 +168,6 @@ export function NetworkPage() {
     return map;
   }, [data?.latency_heatmap]);
 
-  const totalRx = (data?.interfaces || []).reduce((acc, i) => acc + i.rx_mbps, 0);
-  const totalTx = (data?.interfaces || []).reduce((acc, i) => acc + i.tx_mbps, 0);
 
   return (
     <div className="space-y-6">
@@ -191,15 +189,11 @@ export function NetworkPage() {
             </span>
           </div>
           <p className="text-xs text-muted mt-1">
-            Auto-discovered network relationships, interactive traffic flow visualization, inter-service latency heatmap, and bandwidth utilization trends.
+            Service relationships and latency from traces, plus flows reported by collectors.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 bg-surface/80 border border-border px-3 py-1.5 rounded-xl text-xs font-mono text-muted">
-            <Radio size={12} className="text-healthy animate-pulse" />
-            <span>Mesh Discovery Active</span>
-          </div>
           <button
             onClick={loadData}
             className="p-2 rounded-xl bg-surface border border-border hover:border-primary/50 text-muted hover:text-white transition-colors"
@@ -208,34 +202,6 @@ export function NetworkPage() {
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard
-          title="Aggregate Bandwidth"
-          value={data ? `${(totalRx + totalTx).toFixed(1)} MB/s` : '—'}
-          subtitle={data ? `RX: ${totalRx.toFixed(1)} MB/s • TX: ${totalTx.toFixed(1)} MB/s` : 'Loading...'}
-          icon={<ArrowDownUp size={18} className="text-cyan" />}
-        />
-        <MetricCard
-          title="Active TCP Connections"
-          value={data?.tcp_metrics?.total_connections?.toLocaleString() ?? '—'}
-          subtitle={data?.tcp_metrics?.retransmit_rate_percent != null ? `${data.tcp_metrics.retransmit_rate_percent}% Retransmit Rate` : 'Awaiting TCP telemetry'}
-          icon={<Layers size={18} className="text-primary-light" />}
-        />
-        <MetricCard
-          title="DNS P99 Lookup Latency"
-          value={data?.dns_metrics?.p99_latency_ms != null ? `${data.dns_metrics.p99_latency_ms} ms` : '—'}
-          subtitle={data?.dns_metrics ? `${data.dns_metrics.queries_per_sec ?? '—'} queries/s • ${data.dns_metrics.failure_rate_percent ?? '—'}% fail` : 'Awaiting DNS telemetry'}
-          icon={<Globe size={18} className="text-healthy" />}
-        />
-        <MetricCard
-          title="Topology Mesh Health"
-          value={data ? `${data.topology?.nodes?.length || 0} Nodes` : '—'}
-          subtitle={data ? `${data.topology?.edges?.length || 0} Active Service Edges` : 'Auto-discovered'}
-          icon={<Zap size={18} className="text-healthy" />}
-        />
       </div>
 
       {/* Tabs */}
@@ -263,17 +229,6 @@ export function NetworkPage() {
           <span>Service Latency Heatmap</span>
         </button>
         <button
-          onClick={() => setTab('bandwidth')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 ${
-            tab === 'bandwidth'
-              ? 'bg-primary text-white shadow-glow-primary'
-              : 'text-muted hover:text-white bg-surface/50 border border-border'
-          }`}
-        >
-          <TrendingUp size={13} />
-          <span>Bandwidth Trends & Interfaces</span>
-        </button>
-        <button
           onClick={() => setTab('sockets')}
           className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 ${
             tab === 'sockets'
@@ -282,7 +237,7 @@ export function NetworkPage() {
           }`}
         >
           <Activity size={13} />
-          <span>TCP Sockets & Top Flows</span>
+          <span>Ingested Traffic Flows</span>
         </button>
       </div>
 
@@ -294,7 +249,7 @@ export function NetworkPage() {
               <div>
                 <h2 className="text-sm font-semibold text-white">Live Traffic Flow Visualization</h2>
                 <p className="text-xs text-muted">
-                  Auto-discovered from OpenTelemetry span relationships & TCP socket flows. Click a node to inspect traffic.
+                  Derived from OpenTelemetry spans in the last minute. Click a node to inspect traffic.
                 </p>
               </div>
               <div className="flex items-center gap-3 text-[11px] font-mono text-muted">
@@ -414,11 +369,7 @@ export function NetworkPage() {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-muted">Traffic (In / Out)</span>
-                    <span className="text-cyan">{selectedNode.in_mbps} / {selectedNode.out_mbps} MB/s</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted">Avg Latency</span>
+                    <span className="text-muted">Median Span Latency</span>
                     <span className="text-white">{selectedNode.avg_latency_ms} ms</span>
                   </div>
                 </div>
@@ -447,7 +398,7 @@ export function NetworkPage() {
                     <span className="text-white truncate max-w-[160px]">
                       {e.source} → {e.target}
                     </span>
-                    <span className="text-cyan">{e.bandwidth_mbps.toFixed(1)} MB/s</span>
+                    <span className="text-cyan">{e.p95_latency_ms.toFixed(1)} ms P95</span>
                   </div>
                 ))}
               </div>
@@ -519,7 +470,7 @@ export function NetworkPage() {
                         <td
                           key={dst}
                           className={`p-2 rounded ${colorClass}`}
-                          title={`P50: ${cell.p50_ms.toFixed(1)}ms | P95: ${cell.p95_ms.toFixed(1)}ms | P99: ${cell.p99_ms.toFixed(1)}ms | Err: ${cell.error_rate_pct}%`}
+                          title={`P50: ${cell.p50_ms.toFixed(1)}ms | P95: ${cell.p95_ms.toFixed(1)}ms | Err: ${cell.error_rate_pct}%`}
                         >
                           <div className="font-bold">{cell.p95_ms.toFixed(1)}ms</div>
                           <div className="text-[9px] opacity-80">{cell.bandwidth_mbps.toFixed(1)} MB/s</div>
@@ -534,114 +485,12 @@ export function NetworkPage() {
         </div>
       )}
 
-      {/* TAB 3: Bandwidth Utilization Trends & Interfaces */}
-      {tab === 'bandwidth' && (
-        <div className="space-y-6">
-          <div className="glass-panel p-5 rounded-2xl border border-border space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-white">Bandwidth Utilization Trends (60m)</h2>
-                <p className="text-xs text-muted">Ingress (RX), Egress (TX), and East-West Mesh throughput (MB/s)</p>
-              </div>
-              <span className="text-xs font-mono text-cyan">5-minute resolution</span>
-            </div>
-
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={data?.bandwidth_trends || []}>
-                  <defs>
-                    <linearGradient id="rxGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="txGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ffffff" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#ffffff" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="timestamp" stroke="#64748b" fontSize={11} />
-                  <YAxis stroke="#64748b" fontSize={11} unit=" MB/s" />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: '12px' }}
-                  />
-                  <Area type="monotone" dataKey="rx_mbps" name="RX Ingress" stroke="#06b6d4" fillOpacity={1} fill="url(#rxGrad)" />
-                  <Area type="monotone" dataKey="tx_mbps" name="TX Egress" stroke="#ffffff" fillOpacity={1} fill="url(#txGrad)" />
-                  <Area type="monotone" dataKey="mesh_mbps" name="East-West Mesh" stroke="#10b981" fillOpacity={0.1} fill="#10b981" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="glass-panel p-5 rounded-2xl border border-border space-y-4">
-            <h2 className="text-sm font-semibold text-white">Physical & Virtual Network Interfaces</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {data?.interfaces?.map((iface) => (
-                <div key={iface.name} className="p-4 rounded-xl bg-surface/50 border border-border space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="text-sm font-bold text-white">{iface.name}</div>
-                      <div className="text-xs font-mono text-muted">{iface.ip}</div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded bg-healthy/20 text-healthy border border-healthy/30 text-[10px] font-mono">
-                      {iface.status}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/60 font-mono text-xs">
-                    <div className="p-2.5 rounded-lg bg-background/50 border border-border">
-                      <div className="text-[10px] text-muted">RX (Ingress)</div>
-                      <div className="text-sm font-bold text-cyan mt-0.5">{iface.rx_mbps} MB/s</div>
-                      <div className="text-[10px] text-muted">{iface.rx_packets_sec?.toLocaleString() ?? '0'} pps</div>
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-background/50 border border-border">
-                      <div className="text-[10px] text-muted">TX (Egress)</div>
-                      <div className="text-sm font-bold text-primary-light mt-0.5">{iface.tx_mbps} MB/s</div>
-                      <div className="text-[10px] text-muted">{iface.tx_packets_sec?.toLocaleString() ?? '0'} pps</div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* TAB 4: TCP Sockets & Top Active Flows */}
       {tab === 'sockets' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div>
           <div className="glass-panel p-5 rounded-2xl border border-border space-y-4">
-            <h2 className="text-sm font-semibold text-white">TCP Socket State Distribution</h2>
-            <div className="space-y-3">
-              {data?.socket_states &&
-                Object.entries(data.socket_states).map(([st, count]) => {
-                  const total = data.tcp_metrics?.total_connections || 1;
-                  const pct = Math.round((count / total) * 100);
-                  return (
-                    <div key={st} className="space-y-1 font-mono text-xs">
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-white font-medium">{st}</span>
-                        <span className="text-muted">
-                          {count.toLocaleString()} sockets ({pct}%)
-                        </span>
-                      </div>
-                      <div className="w-full bg-surface rounded-full h-1.5 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            st === 'ESTABLISHED' ? 'bg-healthy' : st === 'TIME_WAIT' ? 'bg-warning' : 'bg-primary'
-                          }`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-
-          <div className="glass-panel p-5 rounded-2xl border border-border space-y-4">
-            <h2 className="text-sm font-semibold text-white">Top Inter-Service Network Flows</h2>
+            <h2 className="text-sm font-semibold text-white">Ingested Network Flows</h2>
+            {data && !data.top_flows?.length && <p className="text-sm text-muted">No flows received from collectors.</p>}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="text-[11px] font-mono text-muted uppercase border-b border-border bg-surface/50">

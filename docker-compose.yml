@@ -43,6 +43,8 @@ services:
       SENTRIX_ADMIN_EMAIL: ${SENTRIX_ADMIN_EMAIL:-admin@sentrix.local}
       SENTRIX_ADMIN_PASSWORD: ${SENTRIX_ADMIN_PASSWORD:-}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:8080}
+      SENTRIX_PUBLIC_URL: ${SENTRIX_PUBLIC_URL:-}
+      SENTRIX_TRUSTED_PROXIES: ${SENTRIX_TRUSTED_PROXIES:-}
       SENTRIX_WEB_DIR: /app/web
       SENTRIX_MIGRATIONS_DIR: /app/migrations
     networks:

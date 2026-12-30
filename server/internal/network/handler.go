@@ -229,7 +229,6 @@ func buildHeatmapFromEdges(nodes []TopologyNode, edges []TopologyEdge) ([]string
 			Target:        e.Target,
 			P50Ms:         e.P50LatencyMs,
 			P95Ms:         e.P95LatencyMs,
-			P99Ms:         e.P95LatencyMs * 1.45,
 			ErrorRatePct:  e.ErrorRatePct,
 			BandwidthMbps: e.BandwidthMbps,
 		})
@@ -240,7 +239,15 @@ func buildHeatmapFromEdges(nodes []TopologyNode, edges []TopologyEdge) ([]string
 // GET /api/v1/network/diagnostics
 func HandleGetNetworkDiagnostics(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		diag := buildDefaultDiagnostics()
+		var diag NetworkDiagnosticsResponse
+		if pool == nil {
+			diag = buildDefaultDiagnostics()
+		} else {
+			netMu.RLock()
+			diag.TopFlows = append([]TopFlow{}, ingestedFlows...)
+			netMu.RUnlock()
+			diag.Timestamp = time.Now().UTC()
+		}
 
 		// Auto-discover real inter-service network relationships from OpenTelemetry spans
 		if pool != nil {
@@ -256,6 +263,7 @@ func HandleGetNetworkDiagnostics(pool *pgxpool.Pool) http.HandlerFunc {
 				FROM spans c
 				JOIN spans p ON c.parent_span_id = p.span_id AND c.trace_id = p.trace_id
 				WHERE c.service_name <> p.service_name
+				  AND c.start_time > NOW() - INTERVAL '1 minute'
 				GROUP BY p.service_name, c.service_name
 				ORDER BY calls DESC
 				LIMIT 25
@@ -279,7 +287,7 @@ func HandleGetNetworkDiagnostics(pool *pgxpool.Pool) http.HandlerFunc {
 						if !nodeMap[src] {
 							nodeMap[src] = true
 							diag.Topology.Nodes = append(diag.Topology.Nodes, TopologyNode{
-								ID: src, Label: src, Type: "SERVICE", IP: "auto-discovered", Status: "HEALTHY", Tier: 1, RPS: float64(calls), AvgLatencyMs: p50,
+								ID: src, Label: src, Type: "SERVICE", IP: "auto-discovered", Status: "HEALTHY", Tier: 1, RPS: float64(calls) / 60, AvgLatencyMs: p50,
 							})
 						}
 						if !nodeMap[dst] {
@@ -300,7 +308,7 @@ func HandleGetNetworkDiagnostics(pool *pgxpool.Pool) http.HandlerFunc {
 								status = "DEGRADED"
 							}
 							diag.Topology.Nodes = append(diag.Topology.Nodes, TopologyNode{
-								ID: dst, Label: dst, Type: nType, IP: "auto-discovered", Status: status, Tier: tier, RPS: float64(calls), AvgLatencyMs: p50,
+								ID: dst, Label: dst, Type: nType, IP: "auto-discovered", Status: status, Tier: tier, RPS: float64(calls) / 60, AvgLatencyMs: p50,
 							})
 						}
 
@@ -314,10 +322,8 @@ func HandleGetNetworkDiagnostics(pool *pgxpool.Pool) http.HandlerFunc {
 							diag.Topology.Edges = append(diag.Topology.Edges, TopologyEdge{
 								Source:         src,
 								Target:         dst,
-								Protocol:       "OTLP/RPC",
-								Port:           8080,
-								BandwidthMbps:  float64(calls) * 0.12,
-								RPS:            float64(calls),
+								Protocol:       "OTLP",
+								RPS:            float64(calls) / 60,
 								P50LatencyMs:   p50,
 								P95LatencyMs:   p95,
 								ErrorRatePct:   errPct,

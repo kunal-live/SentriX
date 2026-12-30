@@ -238,41 +238,35 @@ func HandleSearchLogs(pool *pgxpool.Pool) http.HandlerFunc {
 
 // GET /api/v1/logs/services
 func HandleGetServices(pool *pgxpool.Pool) http.HandlerFunc {
-	defaultServices := []string{
-		"sentrix-server",
-		"sentrix-agent",
-		"timescale-db",
-		"telemetry-engine",
-		"auth-gateway",
-		"node-monitor",
-		"synthetic-checker",
-		"systemd",
-	}
-
 	return func(w http.ResponseWriter, r *http.Request) {
-		if pool != nil {
-			rows, err := pool.Query(r.Context(), `
-				SELECT DISTINCT service
-				FROM system_logs
-				ORDER BY service ASC
-			`)
-			if err == nil {
-				defer rows.Close()
-				var services []string
-				for rows.Next() {
-					var s string
-					if err := rows.Scan(&s); err == nil && s != "" {
-						services = append(services, s)
-					}
-				}
-				if len(services) > 0 {
-					api.RespondJSON(w, http.StatusOK, services)
-					return
-				}
-			}
+		if pool == nil {
+			api.RespondJSON(w, http.StatusOK, []string{})
+			return
 		}
 
-		api.RespondJSON(w, http.StatusOK, defaultServices)
+		rows, err := pool.Query(r.Context(), `
+			SELECT DISTINCT service FROM system_logs WHERE service <> '' ORDER BY service
+		`)
+		if err != nil {
+			http.Error(w, "failed to list log services", http.StatusInternalServerError)
+			return
+		}
+		defer rows.Close()
+
+		services := []string{}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				http.Error(w, "failed to read log service", http.StatusInternalServerError)
+				return
+			}
+			services = append(services, name)
+		}
+		if rows.Err() != nil {
+			http.Error(w, "failed to read log services", http.StatusInternalServerError)
+			return
+		}
+		api.RespondJSON(w, http.StatusOK, services)
 	}
 }
 

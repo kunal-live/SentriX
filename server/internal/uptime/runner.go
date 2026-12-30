@@ -108,7 +108,7 @@ func loadMonitor(ctx context.Context, pool *pgxpool.Pool, id string) (monitorRow
 // RunOne probes a monitor, stores the result, moves its UP/DOWN state and
 // sends notifications on state changes and certificate expiry.
 func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) (ProbeResult, error) {
-	res := Probe(ctx, m.URL, time.Duration(m.TimeoutSeconds)*time.Second, m.ExpectedStatus)
+	res := probePublic(ctx, m.URL, time.Duration(m.TimeoutSeconds)*time.Second, m.ExpectedStatus)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {

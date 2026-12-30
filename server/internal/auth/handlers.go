@@ -63,7 +63,7 @@ func validateCSRF(r *http.Request) bool {
 	if allowed != "" {
 		for _, o := range strings.Split(allowed, ",") {
 			o = strings.TrimSpace(o)
-			if o == "*" || strings.EqualFold(o, origin) {
+			if strings.EqualFold(o, origin) {
 				return true
 			}
 		}
@@ -142,7 +142,11 @@ func insertRefreshToken(ctx context.Context, tx pgx.Tx, userID string) (string, 
 }
 
 func setRefreshTokenCookie(w http.ResponseWriter, r *http.Request, token string, maxAge int) {
-	isSecure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	isSecure := r.TLS != nil || (security.IsTrustedProxy(peer) && r.Header.Get("X-Forwarded-Proto") == "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     "sentrix_refresh_token",
 		Value:    token,

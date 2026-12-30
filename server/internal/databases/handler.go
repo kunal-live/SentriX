@@ -302,14 +302,27 @@ func HandleGetPostgresDiagnostics(pool *pgxpool.Pool) http.HandlerFunc {
 			}
 		}
 
-		diag := defaultSeededDiagnostics(thresholdMs)
 		if pool == nil {
-			api.RespondJSON(w, http.StatusOK, diag)
+			api.RespondJSON(w, http.StatusOK, defaultSeededDiagnostics(thresholdMs))
 			return
 		}
 
 		ctx := r.Context()
-		diag.IsLiveDB = true
+		diag := PostgresDiagnostics{
+			InstanceName:   "SentriX database",
+			IsLiveDB:       true,
+			Timestamp:      time.Now().UTC(),
+			QueryAnalytics: QueryAnalyticsSummary{SlowThresholdMs: thresholdMs},
+			SlowQueries:    []SlowQuery{},
+		}
+		dbMu.RLock()
+		for _, query := range ingestedSlowList {
+			if query.MeanTimeMs >= thresholdMs {
+				diag.SlowQueries = append(diag.SlowQueries, query)
+			}
+		}
+		dbMu.RUnlock()
+		diag.QueryAnalytics.SlowQueryCount = len(diag.SlowQueries)
 
 		// 1. Live Go pgxpool runtime statistics
 		stat := pool.Stat()

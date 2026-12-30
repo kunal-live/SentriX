@@ -1,5 +1,9 @@
 monitor.example.com {
-    reverse_proxy server:8080
+    # This configuration runs Caddy on the Docker host.
+    @internal path /metrics /self-metrics /health/*
+    respond @internal 404
+
+    reverse_proxy 127.0.0.1:8080
 
     encode gzip
 

@@ -29,13 +29,10 @@ export function TracesPage() {
   const [serviceFilter, setServiceFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTraceId, setSelectedTraceId] = useState<string>('trc_9a8b7c6d5e4f');
+  const [selectedTraceId, setSelectedTraceId] = useState<string>('');
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [guideTab, setGuideTab] = useState<'curl' | 'collector' | 'python' | 'node' | 'go'>('curl');
-
   const { data: traces, isLoading, refetch } = useTraces({
     service: serviceFilter,
     status: statusFilter,
@@ -55,12 +52,6 @@ export function TracesPage() {
     filteredTraces.find((t) => t.trace_id === selectedTraceId) ||
     filteredTraces[0] ||
     (traces && traces[0]);
-
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedCode(id);
-    setTimeout(() => setCopiedCode(null), 2000);
-  };
 
   const handleSendTestTrace = async () => {
     setSendingTest(true);
@@ -192,11 +183,9 @@ export function TracesPage() {
             className="bg-background border border-border focus:border-primary rounded-xl px-3 py-1.5 text-xs text-white font-mono focus:outline-none"
           >
             <option value="">All Services</option>
-            <option value="edge-ingress">edge-ingress</option>
-            <option value="payments-service">payments-service</option>
-            <option value="auth-gateway">auth-gateway</option>
-            <option value="worker-runner">worker-runner</option>
-            <option value="api-gateway">api-gateway</option>
+            {[...new Set([serviceFilter, ...(traces ?? []).map(trace => trace.root_service)])].filter(Boolean).sort().map(service => (
+              <option key={service} value={service}>{service}</option>
+            ))}
           </select>
         </div>
       </div>
@@ -470,181 +459,11 @@ export function TracesPage() {
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4">
-              <div className="flex gap-2 border-b border-border pb-2">
-                {(['curl', 'collector', 'python', 'node', 'go'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setGuideTab(tab)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold uppercase transition-all ${
-                      guideTab === tab
-                        ? 'bg-primary text-white shadow-glow-primary'
-                        : 'bg-surface text-muted hover:text-white'
-                    }`}
-                  >
-                    {tab}
-                  </button>
-                ))}
-              </div>
-
-              {guideTab === 'curl' && (
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center text-xs font-mono text-muted">
-                    <span>Send test OTLP/HTTP Trace via cURL:</span>
-                    <button
-                      onClick={() =>
-                        copyToClipboard(
-                          `curl -X POST "${serverOrigin}/v1/traces" \\\n  -H "Content-Type: application/json" \\\n  -d '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"order-service"}}]},"scopeSpans":[{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","name":"HTTP POST /v1/checkout","startTimeUnixNano":"1732381200000000000","endTimeUnixNano":"1732381200120000000","status":{"code":1}}]}]}]}'`,
-                          'curl'
-                        )
-                      }
-                      className="text-primary-light flex items-center gap-1 hover:underline"
-                    >
-                      {copiedCode === 'curl' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedCode === 'curl' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                  <pre className="p-3.5 rounded-xl bg-background border border-border font-mono text-xs text-emerald-400 overflow-x-auto">
-{`curl -X POST "${serverOrigin}/v1/traces" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "resourceSpans": [{
-      "resource": {
-        "attributes": [{"key": "service.name", "value": {"stringValue": "order-service"}}]
-      },
-      "scopeSpans": [{
-        "spans": [{
-          "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
-          "spanId": "00f067aa0ba902b7",
-          "name": "HTTP POST /v1/checkout",
-          "startTimeUnixNano": "1732381200000000000",
-          "endTimeUnixNano": "1732381200120000000",
-          "status": {"code": 1}
-        }]
-      }]
-    }]
-  }'`}
-                  </pre>
-                </div>
-              )}
-
-              {guideTab === 'collector' && (
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center text-xs font-mono text-muted">
-                    <span>otel-collector-config.yaml exporter:</span>
-                    <button
-                      onClick={() =>
-                        copyToClipboard(
-                          `exporters:\n  otlphttp/sentrix:\n    endpoint: "${serverOrigin}"\n\nservice:\n  pipelines:\n    traces:\n      receivers: [otlp]\n      exporters: [otlphttp/sentrix]`,
-                          'collector'
-                        )
-                      }
-                      className="text-primary-light flex items-center gap-1 hover:underline"
-                    >
-                      {copiedCode === 'collector' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedCode === 'collector' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                  <pre className="p-3.5 rounded-xl bg-background border border-border font-mono text-xs text-cyan overflow-x-auto">
-{`exporters:
-  otlphttp/sentrix:
-    endpoint: "${serverOrigin}"
-
-service:
-  pipelines:
-    traces:
-      receivers: [otlp]
-      processors: [batch]
-      exporters: [otlphttp/sentrix]`}
-                  </pre>
-                </div>
-              )}
-
-              {guideTab === 'python' && (
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center text-xs font-mono text-muted">
-                    <span>Python OpenTelemetry setup:</span>
-                    <button
-                      onClick={() =>
-                        copyToClipboard(
-                          `from opentelemetry import trace\nfrom opentelemetry.sdk.trace import TracerProvider\nfrom opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter\nfrom opentelemetry.sdk.trace.export import BatchSpanProcessor\n\nprovider = TracerProvider()\nprocessor = BatchSpanProcessor(OTLPSpanExporter(endpoint="${serverOrigin}/v1/traces"))\nprovider.add_span_processor(processor)\ntrace.set_tracer_provider(provider)`,
-                          'python'
-                        )
-                      }
-                      className="text-primary-light flex items-center gap-1 hover:underline"
-                    >
-                      {copiedCode === 'python' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedCode === 'python' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                  <pre className="p-3.5 rounded-xl bg-background border border-border font-mono text-xs text-amber-300 overflow-x-auto">
-{`from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-provider = TracerProvider()
-processor = BatchSpanProcessor(OTLPSpanExporter(endpoint="${serverOrigin}/v1/traces"))
-provider.add_span_processor(processor)
-trace.set_tracer_provider(provider)`}
-                  </pre>
-                </div>
-              )}
-
-              {guideTab === 'node' && (
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center text-xs font-mono text-muted">
-                    <span>Node.js OpenTelemetry setup:</span>
-                    <button
-                      onClick={() =>
-                        copyToClipboard(
-                          `const { OTLPTraceExporter } = require('@opentelemetry/exporter-trace-otlp-http');\nconst exporter = new OTLPTraceExporter({ url: '${serverOrigin}/v1/traces' });`,
-                          'node'
-                        )
-                      }
-                      className="text-primary-light flex items-center gap-1 hover:underline"
-                    >
-                      {copiedCode === 'node' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedCode === 'node' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                  <pre className="p-3.5 rounded-xl bg-background border border-border font-mono text-xs text-purple-300 overflow-x-auto">
-{`const { OTLPTraceExporter } = require('@opentelemetry/exporter-trace-otlp-http');
-
-const exporter = new OTLPTraceExporter({
-  url: '${serverOrigin}/v1/traces'
-});`}
-                  </pre>
-                </div>
-              )}
-
-              {guideTab === 'go' && (
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center text-xs font-mono text-muted">
-                    <span>Go OpenTelemetry setup:</span>
-                    <button
-                      onClick={() =>
-                        copyToClipboard(
-                          `exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL("${serverOrigin}/v1/traces"))`,
-                          'go'
-                        )
-                      }
-                      className="text-primary-light flex items-center gap-1 hover:underline"
-                    >
-                      {copiedCode === 'go' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedCode === 'go' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                  <pre className="p-3.5 rounded-xl bg-background border border-border font-mono text-xs text-blue-300 overflow-x-auto">
-{`import "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-
-exporter, err := otlptracehttp.New(ctx,
-    otlptracehttp.WithEndpointURL("${serverOrigin}/v1/traces"),
-)`}
-                  </pre>
-                </div>
-              )}
-
+            <div className="p-6 space-y-4">
+              <code className="block break-all rounded-lg border border-border bg-background p-3 text-xs text-white">
+                {serverOrigin}/v1/traces
+              </code>
+              <p className="text-sm text-muted">Configure an OTLP/HTTP exporter to send traces to this endpoint with an Authorization bearer header. Use an agent credential or an operator access token. Browser access tokens expire and are only suitable for a short connectivity check.</p>
               <div className="p-4 rounded-xl bg-primary/10 border border-primary/20 space-y-2 text-xs">
                 <div className="font-bold text-white flex items-center gap-2">
                   <Send size={14} className="text-primary-light" />

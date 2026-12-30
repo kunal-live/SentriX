@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -27,115 +26,12 @@ type JournalEntry struct {
 	Cursor            string `json:"__CURSOR"`
 }
 
-// StartLiveCollectors initializes live log background harvesting:
-// 1. Ensures initial system logs for registered servers are seeded if table is empty.
-// 2. Starts journald harvester (on Linux systems with systemd).
-// 3. Starts platform health & node status logger.
+// StartLiveCollectors starts journald harvesting where available and logs observed server status changes.
 func StartLiveCollectors(ctx context.Context, pool *pgxpool.Pool) {
-	if pool == nil {
-		return
+	if pool != nil {
+		go startJournalHarvester(ctx, pool)
+		go startPlatformStatusLogger(ctx, pool)
 	}
-
-	go seedInitialLogsIfEmpty(ctx, pool)
-	go startJournalHarvester(ctx, pool)
-	go startPlatformStatusLogger(ctx, pool)
-}
-
-func seedInitialLogsIfEmpty(ctx context.Context, pool *pgxpool.Pool) {
-	var count int
-	err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM system_logs").Scan(&count)
-	if err != nil || count > 0 {
-		return
-	}
-
-	// Retrieve real servers
-	rows, err := pool.Query(ctx, "SELECT id::text, name, hostname FROM servers ORDER BY last_seen_at DESC LIMIT 5")
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-
-	type srvInfo struct {
-		id   string
-		name string
-		host string
-	}
-	var srvs []srvInfo
-	for rows.Next() {
-		var s srvInfo
-		if err := rows.Scan(&s.id, &s.name, &s.host); err == nil {
-			srvs = append(srvs, s)
-		}
-	}
-
-	now := time.Now().UTC()
-	initialLogs := []StructuredLogEntry{
-		{
-			ID:        uuid.New().String(),
-			Timestamp: now.Add(-10 * time.Minute),
-			Level:     "INFO",
-			Service:   "sentrix-server",
-			Server:    "sentrix-core",
-			Message:   "SentriX Observability Core daemon initialized. TimescaleDB telemetry connection pool established.",
-		},
-		{
-			ID:        uuid.New().String(),
-			Timestamp: now.Add(-9 * time.Minute),
-			Level:     "INFO",
-			Service:   "timescale-db",
-			Server:    "sentrix-core",
-			Message:   "TimescaleDB hypertables verified: metric_cpu, metric_memory, metric_disk, audit_logs online.",
-		},
-		{
-			ID:        uuid.New().String(),
-			Timestamp: now.Add(-8 * time.Minute),
-			Level:     "INFO",
-			Service:   "telemetry-engine",
-			Server:    "sentrix-core",
-			Message:   "Telemetry ingestion pipeline listening on /api/v1/agent/telemetry. Rollup downsampler active.",
-		},
-	}
-
-	for _, s := range srvs {
-		displayName := s.name
-		if displayName == "" {
-			displayName = s.host
-		}
-		initialLogs = append(initialLogs,
-			StructuredLogEntry{
-				ID:        uuid.New().String(),
-				Timestamp: now.Add(-6 * time.Minute),
-				Level:     "INFO",
-				Service:   "sentrix-agent",
-				Server:    displayName,
-				ServerID:  s.id,
-				Message:   fmt.Sprintf("Agent enrolled and streaming Linux procfs telemetry (CPU, RAM, Disk, Network) to SentriX Core."),
-			},
-			StructuredLogEntry{
-				ID:        uuid.New().String(),
-				Timestamp: now.Add(-4 * time.Minute),
-				Level:     "INFO",
-				Service:   "synthetic-checker",
-				Server:    displayName,
-				ServerID:  s.id,
-				Message:   fmt.Sprintf("Local loopback and ICMP health check passed. Latency: 0.8ms."),
-			},
-			StructuredLogEntry{
-				ID:        uuid.New().String(),
-				Timestamp: now.Add(-1 * time.Minute),
-				Level:     "INFO",
-				Service:   "node-monitor",
-				Server:    displayName,
-				ServerID:  s.id,
-				Message:   fmt.Sprintf("Heartbeat status verified: node %s is ONLINE and responsive.", displayName),
-			},
-		)
-	}
-
-	for _, entry := range initialLogs {
-		RecordLog(ctx, pool, entry)
-	}
-	slog.Info("Seeded initial realistic system logs into system_logs table", "count", len(initialLogs))
 }
 
 // startJournalHarvester harvests real Linux systemd journal logs when available

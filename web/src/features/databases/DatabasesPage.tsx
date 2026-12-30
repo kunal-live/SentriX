@@ -180,7 +180,7 @@ export function DatabasesPage() {
       </div>
 
       {/* Primary KPI Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <MetricCard
           title="Connection Pool"
           value={data ? `${data.active_connections} / ${data.max_connections}` : '—'}
@@ -190,12 +190,6 @@ export function DatabasesPage() {
               : 'Loading...'
           }
           icon={<Layers size={18} className="text-primary-light" />}
-        />
-        <MetricCard
-          title="Query Latency (P95 / P99)"
-          value={data ? `${data.query_analytics?.p95_latency_ms}ms / ${data.query_analytics?.p99_latency_ms}ms` : '—'}
-          subtitle={data ? `${data.query_analytics?.total_qps.toLocaleString()} QPS • P50: ${data.query_analytics?.p50_latency_ms}ms` : 'Loading...'}
-          icon={<Gauge size={18} className="text-cyan" />}
         />
         <MetricCard
           title="Cache Hit Ratio"
@@ -226,7 +220,7 @@ export function DatabasesPage() {
           }`}
         >
           <Activity size={13} />
-          <span>Query Analytics & Slow Queries ({data?.slow_queries?.length || 0})</span>
+          <span>Reported Slow Queries ({data?.slow_queries?.length || 0})</span>
         </button>
         <button
           onClick={() => setTab('indexes')}
@@ -277,17 +271,6 @@ export function DatabasesPage() {
       {/* TAB 1: Query Performance Analytics & Slow Query Detection */}
       {tab === 'analytics' && (
         <div className="space-y-4">
-          {/* Operation Mix & Latency Distribution Bar */}
-          {data?.query_analytics && (
-            <div className="glass-panel p-5 rounded-2xl border border-border space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Query Performance Analytics</h2>
-                  <p className="text-xs text-muted">
-                    Workload operation mix and percentile latency distribution across {data.query_analytics.total_qps.toLocaleString()} queries/sec
-                  </p>
-                </div>
-
                 <div className="flex items-center gap-2 text-xs font-mono">
                   <span className="text-muted">Slow Threshold:</span>
                   {[50, 100, 250].map((ms) => (
@@ -304,31 +287,11 @@ export function DatabasesPage() {
                     </button>
                   ))}
                 </div>
-              </div>
-
-              {/* Stacked SQL Operation Mix */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-blue-400">SELECT {data.query_analytics.select_pct}%</span>
-                  <span className="text-emerald-400">INSERT {data.query_analytics.insert_pct}%</span>
-                  <span className="text-amber-400">UPDATE {data.query_analytics.update_pct}%</span>
-                  <span className="text-rose-400">DELETE {data.query_analytics.delete_pct}%</span>
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-surface overflow-hidden flex">
-                  <div className="bg-blue-500 h-full" style={{ width: `${data.query_analytics.select_pct}%` }} />
-                  <div className="bg-emerald-500 h-full" style={{ width: `${data.query_analytics.insert_pct}%` }} />
-                  <div className="bg-amber-500 h-full" style={{ width: `${data.query_analytics.update_pct}%` }} />
-                  <div className="bg-rose-500 h-full" style={{ width: `${data.query_analytics.delete_pct}%` }} />
-                </div>
-              </div>
-            </div>
-          )}
-
           {/* Slow Query Profiler Table */}
           <div className="glass-panel p-5 rounded-2xl border border-border space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-white">
-                Slow Query Detection (pg_stat_statements)
+                Queries reported by collectors
               </h2>
               <span className="text-xs text-muted font-mono">
                 Flagging queries exceeding {slowThreshold}ms mean execution time

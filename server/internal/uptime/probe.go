@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/sentrix/server/internal/security"
 )
 
 // ProbeResult is the outcome of one request to a monitored URL.
@@ -42,6 +44,14 @@ func ValidateURL(raw string) (*url.URL, error) {
 // Probe sends one GET request. Certificates are verified, so an expired or
 // self-signed certificate counts as down.
 func Probe(ctx context.Context, rawURL string, timeout time.Duration, expectedStatus int) ProbeResult {
+	return probe(ctx, rawURL, timeout, expectedStatus, &http.Transport{Proxy: http.ProxyFromEnvironment})
+}
+
+func probePublic(ctx context.Context, rawURL string, timeout time.Duration, expectedStatus int) ProbeResult {
+	return probe(ctx, rawURL, timeout, expectedStatus, &http.Transport{DialContext: security.DialPublic})
+}
+
+func probe(ctx context.Context, rawURL string, timeout time.Duration, expectedStatus int, transport *http.Transport) ProbeResult {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -51,13 +61,11 @@ func Probe(ctx context.Context, rawURL string, timeout time.Duration, expectedSt
 	}
 	req.Header.Set("User-Agent", "SentriX-Uptime/1.0")
 
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	transport.TLSHandshakeTimeout = timeout
+	transport.DisableKeepAlives = true
 	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:               http.ProxyFromEnvironment,
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout: timeout,
-			DisableKeepAlives:   true,
-		},
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")

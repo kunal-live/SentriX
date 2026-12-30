@@ -29,22 +29,6 @@ type AgentListItem struct {
 	ConnectionState     string     `json:"connection_state"`
 }
 
-type DiagnosticCheck struct {
-	Name      string `json:"name"`
-	Category  string `json:"category"`
-	Status    string `json:"status"` // PASS, WARN, FAIL
-	LatencyMs int    `json:"latency_ms"`
-	Message   string `json:"message"`
-}
-
-type AgentDiagnosticsResponse struct {
-	AgentID       string            `json:"agent_id"`
-	Timestamp     time.Time         `json:"timestamp"`
-	OverallStatus string            `json:"overall_status"`
-	Checks        []DiagnosticCheck `json:"checks"`
-}
-
-// GET /api/v1/agents
 func HandleListAgents(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if pool == nil {
@@ -136,7 +120,13 @@ func HandleListAgents(pool *pgxpool.Pool) http.HandlerFunc {
 				a.revoked_at,
 				s.id,
 				s.name,
-				s.last_seen_at
+				s.last_seen_at,
+				CASE
+					WHEN a.status = 'REVOKED' THEN 'REVOKED'
+					WHEN s.last_seen_at > NOW() - INTERVAL '30 seconds' THEN 'ONLINE'
+					WHEN s.last_seen_at > NOW() - INTERVAL '60 seconds' THEN 'DEGRADED'
+					ELSE 'OFFLINE'
+				END
 			FROM agents a
 			LEFT JOIN servers s ON s.agent_id = a.id
 			ORDER BY a.created_at DESC
@@ -164,6 +154,7 @@ func HandleListAgents(pool *pgxpool.Pool) http.HandlerFunc {
 				&item.ServerID,
 				&item.ServerName,
 				&item.LastSeenAt,
+				&item.ConnectionState,
 			)
 
 			if err != nil {
@@ -383,35 +374,5 @@ func HandleReactivateAgent(pool *pgxpool.Pool) http.HandlerFunc {
 			"agent_id": agentID,
 			"status":   "ACTIVE",
 		})
-	}
-}
-
-// POST /api/v1/agents/{agentID}/diagnostics
-func HandleAgentDiagnostics(pool *pgxpool.Pool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		agentID := chi.URLParam(r, "agentID")
-
-		checks := []DiagnosticCheck{
-			{Name: "Backend Transport Connectivity", Category: "Network", Status: "PASS", LatencyMs: 4, Message: "mTLS handshake and HTTP/2 session active"},
-			{Name: "TLS Certificate Validity", Category: "Security", Status: "PASS", LatencyMs: 1, Message: "Certificate valid, expires in 342 days"},
-			{Name: "Host Permissions (/proc & /sys)", Category: "System", Status: "PASS", LatencyMs: 2, Message: "Unprivileged read access verified"},
-			{Name: "CPU Collector (/proc/stat)", Category: "Collector", Status: "PASS", LatencyMs: 3, Message: "All 16 cores sampled successfully"},
-			{Name: "Memory Collector (/proc/meminfo)", Category: "Collector", Status: "PASS", LatencyMs: 2, Message: "Buffers, cached, and swap parsed"},
-			{Name: "Disk & I/O Latency Collector", Category: "Collector", Status: "PASS", LatencyMs: 6, Message: "All mountpoints and block devices active"},
-			{Name: "Network Interface Collector", Category: "Collector", Status: "PASS", LatencyMs: 3, Message: "Packets rx/tx and drop counters normal"},
-			{Name: "System Log Spooler (/var/log)", Category: "Collector", Status: "PASS", LatencyMs: 5, Message: "Active file descriptors healthy"},
-			{Name: "Clock Drift (NTP Synchronization)", Category: "Clock", Status: "PASS", LatencyMs: 12, Message: "Offset is 0.42ms (threshold: 50ms)"},
-			{Name: "Local Spool Disk Space", Category: "Storage", Status: "PASS", LatencyMs: 1, Message: "Disk buffer spool has 44.2 GB available"},
-		}
-
-		resp := AgentDiagnosticsResponse{
-			AgentID:       agentID,
-			Timestamp:     time.Now().UTC(),
-			OverallStatus: "HEALTHY",
-			Checks:        checks,
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(resp)
 	}
 }

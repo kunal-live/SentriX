@@ -30,8 +30,11 @@ func HandleGetOpenAPISpec(pool *pgxpool.Pool) http.HandlerFunc {
 				"/api/v1/incidents/{incidentID}": map[string]any{
 					"get": map[string]any{"summary": "Get incident details and root cause analysis"},
 				},
-				"/api/v1/runbooks/{id}/execute": map[string]any{
-					"post": map[string]any{"summary": "Execute safe parameterized operational runbook"},
+				"/api/v1/containers/ingest": map[string]any{
+					"post": map[string]any{"summary": "Ingest container telemetry from an authenticated collector"},
+				},
+				"/api/v1/kubernetes/ingest": map[string]any{
+					"post": map[string]any{"summary": "Ingest Kubernetes telemetry from an authenticated collector"},
 				},
 			},
 		}

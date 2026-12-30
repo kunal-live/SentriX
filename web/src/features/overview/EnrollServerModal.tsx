@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { X, Copy, Check, Terminal, Shield, RefreshCw, Server, ArrowRight } from 'lucide-react';
-import { mutateJSON } from '../../lib/api';
+import { API_BASE, mutateJSON } from '../../lib/api';
 
 interface EnrollTokenResponse {
   id: string;
@@ -29,6 +29,15 @@ export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
   const validToken = tokenData && Date.parse(tokenData.expires_at) > Date.now() ? tokenData : null;
 
   const serverOrigin = `${window.location.protocol}//${window.location.host}`;
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+  const installer = useQuery({
+    queryKey: ['agent-installer'],
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`${API_BASE}/downloads/agent`, { method: 'HEAD', signal });
+      return response.ok;
+    },
+    enabled: isOpen,
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -49,8 +58,8 @@ export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
 
   if (!isOpen) return null;
 
-  const installCommand = validToken
-    ? `curl -sSL ${serverOrigin}/install.sh | sudo bash -s -- --token ${validToken.token}`
+  const installCommand = validToken && installer.data && (location.protocol === 'https:' || loopback)
+    ? `curl -fsSL ${serverOrigin}/install.sh -o sentrix-install.sh\nless sentrix-install.sh\nsudo bash sentrix-install.sh --token ${validToken.token}`
     : '';
 
   async function handleCopy() {
@@ -156,8 +165,15 @@ export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
 
             {/* break-all: the token has no spaces, so it must be allowed to wrap anywhere. */}
             <pre className="p-4 rounded-xl bg-background border border-border font-mono text-xs text-emerald-400 whitespace-pre-wrap break-all leading-relaxed selection:bg-primary/30">
-              {installCommand || (loading ? 'Preparing install script…' : 'Generate a token to get the install command.')}
+              {installCommand || (installer.isPending
+                ? 'Checking if this server has an agent binary…'
+                : !installer.data
+                  ? 'This server has no downloadable agent binary. Use a configured agent distribution before enrolling a host.'
+                  : location.protocol !== 'https:' && !loopback
+                    ? 'Open SentriX over HTTPS to get the installation commands.'
+                    : 'Generate an enrollment token to get the installation commands.')}
             </pre>
+            {loopback && <p className="text-xs text-muted">A localhost address only works from the machine running SentriX. Use the server’s HTTPS address when enrolling a different host.</p>}
             {copyStatus === 'failed' && <p role="alert" className="text-xs text-critical">Could not copy the command. Select and copy it manually.</p>}
           </div>
 

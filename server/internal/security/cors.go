@@ -11,7 +11,7 @@ import (
 // In production, wildcard '*' is forbidden, and credentials (cookies/auth) are only shared with allowlisted origins.
 func CORSMiddleware(next http.Handler) http.Handler {
 	allowedOrigins := parseAllowedOrigins()
-	isProd := isProduction()
+	isProd := IsProduction()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -111,7 +111,7 @@ func isOriginAllowed(origin string, r *http.Request, allowedOrigins map[string]b
 	return false
 }
 
-func isProduction() bool {
+func IsProduction() bool {
 	env := strings.ToLower(os.Getenv("SENTRIX_ENV"))
 	if env == "" {
 		env = strings.ToLower(os.Getenv("ENV"))

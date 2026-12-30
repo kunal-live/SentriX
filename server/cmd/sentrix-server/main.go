@@ -21,7 +21,6 @@ import (
 	"github.com/sentrix/server/internal/alerts"
 	"github.com/sentrix/server/internal/api"
 	"github.com/sentrix/server/internal/auth"
-	"github.com/sentrix/server/internal/automation"
 	"github.com/sentrix/server/internal/checks"
 	"github.com/sentrix/server/internal/containers"
 	"github.com/sentrix/server/internal/dashboards"
@@ -118,7 +117,7 @@ func main() {
 		defer pool.Close()
 	}
 
-	if !isDBLive && !demoRequested {
+	if !isDBLive && (!demoRequested || security.IsProduction()) {
 		redactedURL := "<unset>"
 		if dbURL != "" {
 			if u, parseErr := url.Parse(dbURL); parseErr == nil {
@@ -128,13 +127,22 @@ func main() {
 			}
 		}
 		slog.Error("FATAL: Failed to connect to database and demo mode was not requested.", "db_url", redactedURL)
-		slog.Error("Set DATABASE_URL to a valid PostgreSQL/TimescaleDB connection string, or enable SENTRIX_DEMO_MODE=true / --demo.")
+		slog.Error("Set DATABASE_URL to a valid PostgreSQL/TimescaleDB connection string. Demo mode is available outside production.")
 		os.Exit(1)
 	}
 
 	r := chi.NewRouter()
 	r.Use(api.RequestIDMiddleware)
-	r.Use(middleware.Logger)
+	r.Use(func(next http.Handler) http.Handler {
+		logged := middleware.Logger(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/ws" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			logged.ServeHTTP(w, r)
+		})
+	})
 	r.Use(middleware.Recoverer)
 	r.Use(security.SecurityHeaders)
 	r.Use(security.CORSMiddleware)
@@ -213,6 +221,7 @@ func main() {
 
 			// Public agent binary download & K8s DaemonSet manifest for installers
 			r.Get("/downloads/agent", agents.HandleDownloadAgent())
+			r.Head("/downloads/agent", agents.HandleDownloadAgent())
 			r.Get("/kubernetes/daemonset.yaml", containers.HandleServeK8sDaemonSet())
 
 			// Agent-only telemetry & synthetic checks endpoints
@@ -270,14 +279,12 @@ func main() {
 				r.Get("/silences", alerts.HandleListSilences(pool))
 
 				// Services & Infrastructure catalog
-				r.Get("/services", services.HandleListServices(pool))
-				r.Post("/services", services.HandleCreateService(pool))
 				r.Get("/infrastructure", services.HandleGetInfrastructure(pool))
 
 				// Centralized Structured Logs
 				r.Get("/logs", logs.HandleSearchLogs(pool))
 				r.Get("/logs/services", logs.HandleGetServices(pool))
-				r.Post("/logs/batch", logs.HandleBatchLogs(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/logs/batch", logs.HandleBatchLogs(pool))
 
 				// Distributed Tracing & OpenTelemetry (read)
 				r.Get("/traces", traces.HandleListTraces(pool))
@@ -286,24 +293,24 @@ func main() {
 				// Custom Dashboards & Widgets
 				r.Get("/dashboards", dashboards.HandleListDashboards(pool))
 				r.Get("/dashboards/{id}", dashboards.HandleGetDashboard(pool))
-				r.Post("/dashboards", dashboards.HandleCreateDashboard(pool))
-				r.Put("/dashboards/{id}", dashboards.HandleUpdateDashboard(pool))
-				r.Delete("/dashboards/{id}", dashboards.HandleDeleteDashboard(pool))
-				r.Post("/dashboards/{id}/widgets", dashboards.HandleAddWidget(pool))
-				r.Delete("/dashboards/{id}/widgets/{widgetId}", dashboards.HandleDeleteWidget(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/dashboards", dashboards.HandleCreateDashboard(pool))
+				r.With(auth.RequireRole("OPERATOR")).Put("/dashboards/{id}", dashboards.HandleUpdateDashboard(pool))
+				r.With(auth.RequireRole("OPERATOR")).Delete("/dashboards/{id}", dashboards.HandleDeleteDashboard(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/dashboards/{id}/widgets", dashboards.HandleAddWidget(pool))
+				r.With(auth.RequireRole("OPERATOR")).Delete("/dashboards/{id}/widgets/{widgetId}", dashboards.HandleDeleteWidget(pool))
 
 				// Incident lifecycle & operational actions
-				r.Post("/incidents", incidents.HandleCreateIncident(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/incidents", incidents.HandleCreateIncident(pool))
 				r.Get("/incidents/{incidentID}", incidents.HandleGetIncident(pool))
-				r.Patch("/incidents/{incidentID}", incidents.HandleUpdateIncident(pool))
-				r.Post("/incidents/{incidentID}/ack", incidents.HandleAcknowledge(pool))
-				r.Patch("/incidents/{incidentID}/acknowledge", incidents.HandleAcknowledge(pool))
-				r.Post("/incidents/{incidentID}/investigate", incidents.HandleInvestigate(pool))
-				r.Post("/incidents/{incidentID}/resolve", incidents.HandleResolve(pool))
-				r.Patch("/incidents/{incidentID}/resolve", incidents.HandleResolve(pool))
-				r.Post("/incidents/{incidentID}/notes", incidents.HandleAddComment(pool))
-				r.Post("/incidents/{incidentID}/comments", incidents.HandleAddComment(pool))
-				r.Post("/incidents/{incidentID}/postmortem", incidents.HandleSavePostmortem(pool))
+				r.With(auth.RequireRole("OPERATOR")).Patch("/incidents/{incidentID}", incidents.HandleUpdateIncident(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/incidents/{incidentID}/ack", incidents.HandleAcknowledge(pool))
+				r.With(auth.RequireRole("OPERATOR")).Patch("/incidents/{incidentID}/acknowledge", incidents.HandleAcknowledge(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/incidents/{incidentID}/investigate", incidents.HandleInvestigate(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/incidents/{incidentID}/resolve", incidents.HandleResolve(pool))
+				r.With(auth.RequireRole("OPERATOR")).Patch("/incidents/{incidentID}/resolve", incidents.HandleResolve(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/incidents/{incidentID}/notes", incidents.HandleAddComment(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/incidents/{incidentID}/comments", incidents.HandleAddComment(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/incidents/{incidentID}/postmortem", incidents.HandleSavePostmortem(pool))
 
 				// Agent Fleet Management (read)
 				r.Get("/agents", agents.HandleListAgents(pool))
@@ -315,29 +322,24 @@ func main() {
 				r.Get("/kubernetes/workloads", containers.HandleGetK8sWorkloads(pool))
 
 				// Operational Runbooks & Safe Automation (read)
-				r.Get("/runbooks", automation.HandleListRunbooks(pool))
-				r.Get("/runbooks/{id}", automation.HandleGetRunbook(pool))
-				r.Get("/automation/executions", automation.HandleListExecutions(pool))
 
 				// Phase 15: Enterprise Identity & Security Center
-				r.Get("/security/events", security.HandleListSecurityEvents(pool))
 				r.Get("/security/sessions", auth.HandleListSessions(pool))
 				r.Post("/security/sessions/{id}/revoke", auth.HandleRevokeSession(pool))
-				r.Get("/security/sso", security.HandleGetSSOConfig(pool))
 
 				// API documentation
 				r.Get("/openapi.json", developer.HandleGetOpenAPISpec(pool))
 
 				// Phase 21: Advanced Database & Network Diagnostics
-				r.Get("/databases/postgres", databases.HandleGetPostgresDiagnostics(pool))
-				r.Post("/databases/slow-queries/ingest", databases.HandleIngestSlowQueries(pool))
+				r.With(auth.RequireRole("OPERATOR")).Get("/databases/postgres", databases.HandleGetPostgresDiagnostics(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/databases/slow-queries/ingest", databases.HandleIngestSlowQueries(pool))
 				r.Get("/network/diagnostics", network.HandleGetNetworkDiagnostics(pool))
-				r.Post("/network/flows/ingest", network.HandleIngestNetworkFlows(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/network/flows/ingest", network.HandleIngestNetworkFlows(pool))
 
 				// Checks management
-				r.Post("/checks", checks.HandleCreateCheck(pool))
-				r.Patch("/checks/{checkID}", checks.HandleUpdateCheck(pool))
-				r.Delete("/checks/{checkID}", checks.HandleDeleteCheck(pool))
+				r.With(auth.RequireRole("OPERATOR")).Post("/checks", checks.HandleCreateCheck(pool))
+				r.With(auth.RequireRole("OPERATOR")).Patch("/checks/{checkID}", checks.HandleUpdateCheck(pool))
+				r.With(auth.RequireRole("OPERATOR")).Delete("/checks/{checkID}", checks.HandleDeleteCheck(pool))
 
 				// Realtime ticket
 				r.Post("/realtime/ticket", realtime.HandleIssueTicket(ticketStore))
@@ -360,9 +362,6 @@ func main() {
 					r.Delete("/silences/{silenceID}", alerts.HandleDeleteSilence(pool))
 					r.Get("/audit-logs", auth.HandleGetAuditLogs(pool))
 
-					r.Post("/agents/{agentID}/diagnostics", agents.HandleAgentDiagnostics(pool))
-					r.Post("/runbooks/{id}/execute", automation.HandleExecuteRunbook(pool))
-					r.Post("/automation/executions/{execID}/approve", automation.HandleApproveExecution(pool))
 				})
 
 				// Admin only: server deletion, user management, agent lifecycle, enrollment tokens, channels

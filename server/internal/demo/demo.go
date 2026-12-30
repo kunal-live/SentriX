@@ -17,7 +17,6 @@ import (
 	"github.com/sentrix/server/internal/agents"
 	"github.com/sentrix/server/internal/alerts"
 	"github.com/sentrix/server/internal/auth"
-	"github.com/sentrix/server/internal/automation"
 	"github.com/sentrix/server/internal/containers"
 	"github.com/sentrix/server/internal/dashboards"
 	"github.com/sentrix/server/internal/databases"
@@ -1297,8 +1296,6 @@ func RegisterDemoRoutes(r chi.Router, bus *realtime.Bus, hub *realtime.Hub, tick
 		r.Post("/alerts/simulate", alerts.HandleSimulateRule(nil))
 
 		// Services & Infrastructure catalog
-		r.Get("/services", services.HandleListServices(nil))
-		r.Post("/services", services.HandleCreateService(nil))
 		r.Post("/services/{serviceID}/apm", services.HandleIngestServiceAPM(nil))
 		r.Post("/apm/metrics", services.HandleIngestAPMMetrics(nil))
 		r.Get("/infrastructure", services.HandleGetInfrastructure(nil))
@@ -1835,7 +1832,6 @@ func RegisterDemoRoutes(r chi.Router, bus *realtime.Bus, hub *realtime.Hub, tick
 
 		// Agent Fleet Management
 		r.Get("/agents", agents.HandleListAgents(nil))
-		r.Post("/agents/{agentID}/diagnostics", agents.HandleAgentDiagnostics(nil))
 		r.Post("/agents/{agentID}/rotate-credential", agents.HandleRotateCredential(nil))
 		r.Post("/agents/{agentID}/reactivate", agents.HandleReactivateAgent(nil))
 		r.Post("/agents/{agentID}/revoke", agents.HandleRevokeAgent(nil))
@@ -1850,17 +1846,10 @@ func RegisterDemoRoutes(r chi.Router, bus *realtime.Bus, hub *realtime.Hub, tick
 		r.Get("/kubernetes/daemonset.yaml", containers.HandleServeK8sDaemonSet())
 
 		// Operational Runbooks & Safe Automation
-		r.Get("/runbooks", automation.HandleListRunbooks(nil))
-		r.Get("/runbooks/{id}", automation.HandleGetRunbook(nil))
-		r.Post("/runbooks/{id}/execute", automation.HandleExecuteRunbook(nil))
-		r.Get("/automation/executions", automation.HandleListExecutions(nil))
-		r.Post("/automation/executions/{execID}/approve", automation.HandleApproveExecution(nil))
 
 		// Phase 15: Enterprise Identity & Security Center
-		r.Get("/security/events", security.HandleListSecurityEvents(nil))
 		r.Get("/security/sessions", security.HandleListSessions(nil))
 		r.Post("/security/sessions/{id}/revoke", security.HandleRevokeSession(nil))
-		r.Get("/security/sso", security.HandleGetSSOConfig(nil))
 
 		// Phase 24: Developer Platform & Scoped API Keys
 		r.Get("/openapi.json", developer.HandleGetOpenAPISpec(nil))

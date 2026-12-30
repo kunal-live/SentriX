@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchJSON } from '../../lib/api';
 import { 
@@ -40,60 +40,6 @@ export const ContainersPage: React.FC = () => {
   const fetchContainers = () => query.refetch({ cancelRefetch: false });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [showGuideModal, setShowGuideModal] = useState(false);
-  const [copiedDockerCmd, setCopiedDockerCmd] = useState(false);
-  const [copyError, setCopyError] = useState(false);
-  const guideButtonRef = useRef<HTMLButtonElement>(null);
-  const guideDialogRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!showGuideModal) return;
-    const previousFocus = document.activeElement as HTMLElement | null;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    guideDialogRef.current?.querySelector<HTMLElement>('button')?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShowGuideModal(false);
-        return;
-      }
-      if (event.key !== 'Tab' || !guideDialogRef.current) return;
-
-      const focusable = Array.from(guideDialogRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      ));
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = originalOverflow;
-      previousFocus?.focus();
-    };
-  }, [showGuideModal]);
-
-  const copyInstallCommand = async () => {
-    try {
-      await navigator.clipboard.writeText(`curl -sSL ${window.location.origin}/install.sh | sudo bash -s -- --token YOUR_TOKEN --enable-docker`);
-      setCopyError(false);
-      setCopiedDockerCmd(true);
-      window.setTimeout(() => setCopiedDockerCmd(false), 2000);
-    } catch {
-      setCopyError(true);
-    }
-  };
-
   const formatBytes = (bytes: number) => {
     if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -139,14 +85,6 @@ export const ContainersPage: React.FC = () => {
           </p>
         </div>
         <div className="flex w-full xl:w-auto flex-wrap items-center gap-3">
-          <button
-            ref={guideButtonRef}
-            onClick={() => setShowGuideModal(true)}
-            className="inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap px-3.5 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-xl shadow-glow-primary transition-all"
-          >
-            <Terminal className="w-4 h-4" />
-            <span>Docker Ingestion Guide</span>
-          </button>
           <button
             onClick={() => void fetchContainers()}
             disabled={refreshing}
@@ -247,13 +185,13 @@ export const ContainersPage: React.FC = () => {
         <EmptyState
           title={containers.length === 0 ? 'No container data received' : 'No containers match'}
           description={containers.length === 0
-            ? 'No container telemetry has reached this SentriX server yet. Connect an agent or open the ingestion guide to get started.'
+            ? 'No container telemetry has reached this SentriX server yet. Container data appears after a collector sends it to the ingestion API.'
             : 'Try another status or search term, or clear the filters to see the full inventory.'}
-          actionLabel={containers.length === 0 ? 'Open ingestion guide' : 'Clear filters'}
-          onAction={() => {
-            if (containers.length === 0) setShowGuideModal(true);
-            else { setSearch(''); setStatusFilter('ALL'); }
-          }}
+          actionLabel={containers.length > 0 ? 'Clear filters' : undefined}
+          onAction={containers.length > 0 ? () => {
+            setSearch('');
+            setStatusFilter('ALL');
+          } : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -359,79 +297,6 @@ export const ContainersPage: React.FC = () => {
       )}
 
       {/* Docker / Container Ingestion Modal */}
-      {showGuideModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-150"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowGuideModal(false);
-          }}
-        >
-          <div ref={guideDialogRef} role="dialog" aria-modal="true" aria-labelledby="docker-guide-title" className="glass-card p-4 sm:p-6 border border-cyan-500/40 max-w-xl w-full max-h-[90vh] overflow-y-auto space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 id="docker-guide-title" className="min-w-0 text-base sm:text-lg font-bold text-white flex items-center gap-2">
-                <Terminal className="w-5 h-5 text-cyan-400" />
-                <span>Docker Container Telemetry Ingestion</span>
-              </h2>
-              <button
-                type="button"
-                aria-label="Close ingestion guide"
-                onClick={() => setShowGuideModal(false)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <p className="text-xs text-muted leading-relaxed">
-              SentriX ingests container statistics directly from Docker engine socket (<code className="text-cyan-300">/var/run/docker.sock</code>) via the SentriX Agent or via standalone cAdvisor.
-            </p>
-
-            {window.location.protocol !== 'https:' && (
-              <p className="border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning" role="note">
-                This server is using HTTP. Keep installation traffic on a trusted private network, or enable HTTPS before exposing the server publicly.
-              </p>
-            )}
-
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs font-mono text-gray-400">Agent install (from this SentriX server)</p>
-                <div className="flex items-center justify-between p-3 rounded-xl bg-[#0e1116] border border-[#232730] font-mono text-xs text-gray-200 mt-1">
-                  <code className="min-w-0 flex-1 mr-2 break-all">{`curl -sSL ${window.location.origin}/install.sh | sudo bash -s -- --token YOUR_TOKEN --enable-docker`}</code>
-                  <button
-                    type="button"
-                    onClick={() => void copyInstallCommand()}
-                    aria-label={copiedDockerCmd ? 'Install command copied' : 'Copy install command'}
-                    className="flex min-h-10 shrink-0 items-center gap-1 px-3 bg-cyan-600 hover:bg-cyan-500 text-black text-xs font-semibold"
-                  >
-                    {copiedDockerCmd ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedDockerCmd ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-                {copyError && <p role="alert" className="mt-1 text-xs text-warning">Clipboard access was blocked. Select and copy the command above.</p>}
-              </div>
-
-              <div>
-                <p className="text-xs font-mono text-gray-400">Direct container ingestion API</p>
-                <pre className="p-3 rounded-xl bg-[#0e1116] border border-[#232730] font-mono text-[11px] text-gray-300 overflow-x-auto mt-1">
-{`curl -X POST ${window.location.origin}/api/v1/containers/ingest \\
-  -H "Content-Type: application/json" \\
-  -d '[{"name":"my-app","image":"node:20","cpu_usage_pct":12.5,"memory_usage_bytes":134217728,"status":"RUNNING"}]'`}
-                </pre>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setShowGuideModal(false)}
-                className="min-h-11 px-4 py-2 bg-surface hover:bg-[#20242c] text-white text-xs font-semibold border border-border"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
