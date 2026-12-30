@@ -325,10 +325,7 @@ func main() {
 				r.Post("/security/sessions/{id}/revoke", auth.HandleRevokeSession(pool))
 				r.Get("/security/sso", security.HandleGetSSOConfig(pool))
 
-				// Phase 24: Developer Platform & Scoped API Keys
-				r.Get("/api-keys", developer.HandleListAPIKeys(pool))
-				r.Post("/api-keys", developer.HandleCreateAPIKey(pool))
-				r.Delete("/api-keys/{id}", developer.HandleRevokeAPIKey(pool))
+				// API documentation
 				r.Get("/openapi.json", developer.HandleGetOpenAPISpec(pool))
 
 				// Phase 21: Advanced Database & Network Diagnostics

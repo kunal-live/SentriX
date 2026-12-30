@@ -16,11 +16,15 @@ interface UserItem {
 export function UsersPage() {
   const { user: currentUser } = useAuth();
   const queryClient = useQueryClient();
-  const [modalOpen, setModalOpen] = useState(false);
+  const [dialog, setDialog] = useState<
+    { kind: 'closed' } | { kind: 'create' } | { kind: 'remove'; userId: string }
+  >({ kind: 'closed' });
+  const modalOpen = dialog.kind === 'create';
+  const deleteConfirmId = dialog.kind === 'remove' ? dialog.userId : null;
+  const closeDialog = () => setDialog({ kind: 'closed' });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'ADMIN' | 'OPERATOR' | 'VIEWER'>('VIEWER');
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -35,7 +39,7 @@ export function UsersPage() {
       mutateJSON('/users', 'POST', body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
-      setModalOpen(false);
+      closeDialog();
       setEmail('');
       setPassword('');
       setRole('VIEWER');
@@ -50,7 +54,7 @@ export function UsersPage() {
     mutationFn: (id: string) => mutateJSON(`/users/${id}`, 'DELETE'),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
-      setDeleteConfirmId(null);
+      closeDialog();
       setDeleteError(null);
     },
     onError: (err: any) => {
@@ -62,8 +66,7 @@ export function UsersPage() {
     if (!modalOpen && !deleteConfirmId) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape' || createMutation.isPending || deleteMutation.isPending) return;
-      setModalOpen(false);
-      setDeleteConfirmId(null);
+      closeDialog();
       setErrorMsg(null);
       setDeleteError(null);
     }
@@ -105,7 +108,7 @@ export function UsersPage() {
         {currentUser?.role === 'ADMIN' && (
           <button
             onClick={() => {
-              setModalOpen(true);
+              setDialog({ kind: 'create' });
               setErrorMsg(null);
             }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-primary via-primary to-primary-hover hover:opacity-95 text-xs font-semibold text-black shadow-glow-primary transition-all duration-200 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
@@ -195,7 +198,7 @@ export function UsersPage() {
                           <button
                             onClick={() => {
                               setDeleteError(null);
-                              setDeleteConfirmId(u.id);
+                              setDialog({ kind: 'remove', userId: u.id });
                             }}
                             className="p-1.5 rounded-lg text-muted hover:text-critical hover:bg-critical/10 transition-colors"
                             title="Remove member"
@@ -218,7 +221,7 @@ export function UsersPage() {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !createMutation.isPending) setModalOpen(false);
+            if (event.target === event.currentTarget && !createMutation.isPending) closeDialog();
           }}
         >
           <div role="dialog" aria-modal="true" aria-labelledby="invite-user-title" className="bg-surface border border-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
@@ -231,7 +234,7 @@ export function UsersPage() {
                 type="button"
                 aria-label="Close invite dialog"
                 disabled={createMutation.isPending}
-                onClick={() => setModalOpen(false)}
+                onClick={() => closeDialog()}
                 className="p-1 text-muted hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
               >
                 ✕
@@ -293,7 +296,7 @@ export function UsersPage() {
                 <button
                   type="button"
                   disabled={createMutation.isPending}
-                  onClick={() => setModalOpen(false)}
+                  onClick={() => closeDialog()}
                   className="px-4 py-2 rounded-xl bg-surface border border-border text-xs text-muted hover:text-white transition-colors"
                 >
                   Cancel
@@ -316,7 +319,7 @@ export function UsersPage() {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !deleteMutation.isPending) setDeleteConfirmId(null);
+            if (event.target === event.currentTarget && !deleteMutation.isPending) closeDialog();
           }}
         >
           <div role="dialog" aria-modal="true" aria-labelledby="remove-user-title" className="bg-surface border border-border rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl">
@@ -329,7 +332,7 @@ export function UsersPage() {
                 type="button"
                 aria-label="Close remove member dialog"
                 disabled={deleteMutation.isPending}
-                onClick={() => setDeleteConfirmId(null)}
+                onClick={() => closeDialog()}
                 className="p-1 text-muted hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
               >
                 ✕
@@ -347,7 +350,7 @@ export function UsersPage() {
               <button
                 type="button"
                 disabled={deleteMutation.isPending}
-                onClick={() => setDeleteConfirmId(null)}
+                onClick={() => closeDialog()}
                 className="px-4 py-2 rounded-xl bg-surface border border-border text-xs text-muted hover:text-white transition-colors"
               >
                 Cancel

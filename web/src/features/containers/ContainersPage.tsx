@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { api } from '../../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { fetchJSON } from '../../lib/api';
 import { 
   Box, Cpu, HardDrive, RefreshCw, ArrowDownLeft, ArrowUpRight,
   RotateCw, AlertTriangle, Search, Server,
@@ -27,11 +28,16 @@ interface DockerContainer {
 type float64 = number;
 
 export const ContainersPage: React.FC = () => {
-  const [containers, setContainers] = useState<DockerContainer[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const query = useQuery({
+    queryKey: ['containers'],
+    queryFn: ({ signal }) => fetchJSON<DockerContainer[]>('/containers', signal),
+  });
+  const containers = Array.isArray(query.data) ? query.data : [];
+  const loading = query.isPending;
+  const refreshing = query.isFetching;
+  const loadError = query.isError ? 'SentriX could not load container data. Check the server connection and retry.' : null;
+  const lastUpdated = query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null;
+  const fetchContainers = () => query.refetch({ cancelRefetch: false });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showGuideModal, setShowGuideModal] = useState(false);
@@ -39,25 +45,6 @@ export const ContainersPage: React.FC = () => {
   const [copyError, setCopyError] = useState(false);
   const guideButtonRef = useRef<HTMLButtonElement>(null);
   const guideDialogRef = useRef<HTMLDivElement>(null);
-
-  const fetchContainers = async () => {
-    setLoadError(null);
-    setRefreshing(true);
-    try {
-      const res = await api.get('/containers');
-      setContainers(Array.isArray(res.data) ? res.data : []);
-      setLastUpdated(new Date());
-    } catch {
-      setLoadError('SentriX could not load container data. Check the server connection and retry.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchContainers();
-  }, []);
 
   useEffect(() => {
     if (!showGuideModal) return;

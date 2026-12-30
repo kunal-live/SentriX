@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { mutateJSON } from '../../lib/api';
 import {
@@ -33,14 +33,35 @@ export function MaintenanceModal({
   const queryClient = useQueryClient();
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [reason, setReason] = useState('Planned OS kernel upgrade and server maintenance');
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [phase, setPhase] = useState<
+    { kind: 'editing' | 'saving' | 'saved' } | { kind: 'failed'; message: string }
+  >({ kind: 'editing' });
+  const loading = phase.kind === 'saving';
+  const success = phase.kind === 'saved';
+
+  function close() {
+    if (loading) return;
+    setPhase({ kind: 'editing' });
+    onClose();
+  }
+
+  useEffect(() => {
+    if (!isOpen || loading) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setPhase({ kind: 'editing' });
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, loading, onClose]);
 
   if (!isOpen) return null;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setLoading(true);
+    if (loading || success) return;
+    setPhase({ kind: 'saving' });
     try {
       await mutateJSON('/silences', 'POST', {
         server_id: serverId || null,
@@ -48,19 +69,12 @@ export function MaintenanceModal({
         duration_minutes: durationMinutes,
       });
 
-      queryClient.invalidateQueries({ queryKey: ['silences'] });
-      queryClient.invalidateQueries({ queryKey: ['servers'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
-
-      setSuccess(true);
-      setTimeout(() => {
-        setSuccess(false);
-        onClose();
-      }, 1200);
+      void queryClient.invalidateQueries({ queryKey: ['silences'] });
+      void queryClient.invalidateQueries({ queryKey: ['servers'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setPhase({ kind: 'saved' });
     } catch (err) {
-      console.error('Failed to create maintenance window', err);
-    } finally {
-      setLoading(false);
+      setPhase({ kind: 'failed', message: err instanceof Error ? err.message : 'Failed to create maintenance window.' });
     }
   }
 
@@ -72,16 +86,18 @@ export function MaintenanceModal({
             <Sliders size={18} />
             <h3 className="font-bold text-white text-base">Schedule Maintenance Window</h3>
           </div>
-          <button onClick={onClose} className="text-muted hover:text-white transition-colors">
+          <button onClick={close} disabled={loading} className="text-muted hover:text-white transition-colors">
             <X size={16} />
           </button>
         </div>
 
+        {phase.kind === 'failed' && <p role="alert" className="text-sm text-critical">{phase.message}</p>}
         {success ? (
           <div className="py-8 text-center space-y-3">
             <CheckCircle2 size={40} className="mx-auto text-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.35)] transition-transform duration-300" />
             <p className="text-sm font-semibold text-white">Maintenance Mode Activated</p>
             <p className="text-xs text-muted">Alert notifications are now silenced for {durationMinutes} minutes.</p>
+            <button type="button" onClick={close} className="px-3 py-2 text-sm text-white">Done</button>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -139,7 +155,7 @@ export function MaintenanceModal({
             <div className="flex justify-end gap-2.5 pt-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={close} disabled={loading}
                 className="px-4 py-2 rounded-xl bg-surface border border-border text-xs text-muted hover:text-white transition-colors"
               >
                 Cancel

@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { api } from '../../api/client';
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { fetchJSON } from '../../lib/api';
 import { 
   Network, Cpu, HardDrive, RefreshCw, Activity, Layers, 
   CheckCircle2, AlertTriangle, XCircle, Clock, Server, Shield,
@@ -81,42 +82,30 @@ interface K8sClusterEvent {
 }
 
 export const KubernetesPage: React.FC = () => {
-  const [overview, setOverview] = useState<K8sOverview | null>(null);
-  const [nodes, setNodes] = useState<K8sNode[]>([]);
-  const [deployments, setDeployments] = useState<K8sDeployment[]>([]);
-  const [pods, setPods] = useState<K8sPod[]>([]);
-  const [events, setEvents] = useState<K8sClusterEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const query = useQuery({
+    queryKey: ['kubernetes'],
+    queryFn: async ({ signal }) => {
+      const [overview, nodes, workloads] = await Promise.all([
+        fetchJSON<K8sOverview>('/kubernetes/overview', signal),
+        fetchJSON<K8sNode[]>('/kubernetes/nodes', signal),
+        fetchJSON<{ deployments?: K8sDeployment[]; pods?: K8sPod[]; events?: K8sClusterEvent[] }>('/kubernetes/workloads', signal),
+      ]);
+      return { overview, nodes, workloads };
+    },
+  });
+  const overview = query.data?.overview;
+  const nodes = query.data?.nodes ?? [];
+  const deployments = query.data?.workloads.deployments ?? [];
+  const pods = query.data?.workloads.pods ?? [];
+  const events = query.data?.workloads.events ?? [];
+  const loading = query.isPending;
+  const fetchK8sData = () => query.refetch({ cancelRefetch: false });
   const [activeTab, setActiveTab] = useState<'nodes' | 'workloads' | 'pods' | 'events'>('nodes');
 
   const [search, setSearch] = useState('');
   const [namespaceFilter, setNamespaceFilter] = useState('ALL');
   const [showDeployModal, setShowDeployModal] = useState(false);
   const [copiedDeployCmd, setCopiedDeployCmd] = useState(false);
-
-  const fetchK8sData = async () => {
-    try {
-      setLoading(true);
-      const [ovRes, nodesRes, workloadsRes] = await Promise.all([
-        api.get('/kubernetes/overview'),
-        api.get('/kubernetes/nodes'),
-        api.get('/kubernetes/workloads'),
-      ]);
-      setOverview(ovRes.data);
-      setNodes(nodesRes.data);
-      setDeployments(workloadsRes.data.deployments || []);
-      setPods(workloadsRes.data.pods || []);
-      setEvents(workloadsRes.data.events || []);
-    } catch (err) {
-      console.error('Failed to load Kubernetes data', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchK8sData();
-  }, []);
 
   const formatGB = (bytes: number) => {
     return (bytes / (1024 * 1024 * 1024)).toFixed(0) + ' GB';
@@ -151,7 +140,7 @@ export const KubernetesPage: React.FC = () => {
   const totalRestarts = pods.reduce((acc, p) => acc + (p.restart_count || 0), 0);
   const totalOOM = pods.filter(p => p.oom_killed).length;
 
-  const deployCommand = `kubectl apply -f http://169.58.138.136:8080/deploy/sentrix-daemonset.yaml`;
+  const deployCommand = `kubectl apply -f ${window.location.origin}/deploy/sentrix-daemonset.yaml`;
 
   const copyDeploy = () => {
     navigator.clipboard.writeText(deployCommand);
@@ -161,6 +150,11 @@ export const KubernetesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {query.isError && (
+        <p role="alert" className="border border-critical/30 p-3 text-sm text-critical">
+          Could not load Kubernetes data. Use Refresh to try again.
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>

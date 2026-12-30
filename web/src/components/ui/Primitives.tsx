@@ -1,4 +1,4 @@
-import React, { ReactNode, useEffect } from 'react';
+import React, { ReactNode, useEffect, useId, useRef } from 'react';
 import { AlertCircle, CheckCircle2, Info, AlertTriangle, LucideIcon } from 'lucide-react';
 
 export type BadgeVariant = 'healthy' | 'warning' | 'critical' | 'neutral' | 'primary' | 'mono';
@@ -185,10 +185,35 @@ export function ConfirmDialog({
   onCancel: () => void;
   loading?: boolean;
 }) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const trigger = document.activeElement;
+    dialogRef.current?.focus();
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, [isOpen]);
+
   useEffect(() => {
     if (!isOpen) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape' && !loading) onCancel();
+      if (event.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      const buttons = dialog?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+      if (!dialog || !buttons?.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey ? active === first || active === dialog : active === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -207,11 +232,11 @@ export function ConfirmDialog({
         if (event.target === event.currentTarget && !loading) onCancel();
       }}
     >
-      <div role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title" className="bg-surface border border-border rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl">
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-busy={loading} aria-labelledby={titleId} className="bg-surface border border-border rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between gap-3 text-white">
           <div className="flex items-center gap-3">
             <AlertTriangle size={20} className="text-warning flex-shrink-0" />
-            <h3 id="confirm-dialog-title" className="font-bold text-white text-base">{title}</h3>
+            <h3 id={titleId} className="font-bold text-white text-base">{title}</h3>
           </div>
           <button
             type="button"

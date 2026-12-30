@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { API_BASE, mutateJSON } from '../lib/api';
 
 export type RealtimeStatus = 'connecting' | 'connected' | 'disconnected';
+type ConnectionPhase = 'requesting-ticket' | 'handshaking' | 'connected' | 'retrying';
 
 const WS_URL = `${API_BASE.replace(/^http/, 'ws')}/ws`;
 
@@ -24,7 +25,7 @@ interface RealtimeEvent {
 
 export function useRealtime(): RealtimeStatus {
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<RealtimeStatus>('disconnected');
+  const [phase, setPhase] = useState<ConnectionPhase>('requesting-ticket');
 
   useEffect(() => {
     let disposed = false;
@@ -78,7 +79,7 @@ export function useRealtime(): RealtimeStatus {
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
       }
-      setStatus('disconnected');
+      setPhase('retrying');
       // Exponential backoff with jitter, so many tabs don't reconnect in lockstep.
       const base = Math.min(1000 * 2 ** attempts, MAX_BACKOFF_MS);
       const delay = base / 2 + Math.random() * (base / 2);
@@ -91,7 +92,8 @@ export function useRealtime(): RealtimeStatus {
         return;
       }
 
-      setStatus('connecting');
+      reconnectTimer = undefined;
+      setPhase('requesting-ticket');
 
       try {
         const ticketResponse = await mutateJSON<WsTicketResponse>(
@@ -104,6 +106,7 @@ export function useRealtime(): RealtimeStatus {
         }
 
         const url = `${WS_URL}?ticket=${encodeURIComponent(ticketResponse.ticket)}`;
+        setPhase('handshaking');
         ws = new WebSocket(url);
         let openedAt = 0;
 
@@ -116,10 +119,11 @@ export function useRealtime(): RealtimeStatus {
           // the handshake would then reconnect every second forever. The reset
           // happens in onclose, only if the connection stayed up long enough.
           openedAt = Date.now();
-          setStatus('connected');
+          setPhase('connected');
         };
 
         ws.onmessage = (messageEvent) => {
+          if (disposed) return;
           try {
             const parsed = JSON.parse(messageEvent.data) as RealtimeEvent;
             invalidateForEvent(parsed);
@@ -132,6 +136,7 @@ export function useRealtime(): RealtimeStatus {
           if (disposed) {
             return;
           }
+          ws = null;
           const uptime = openedAt ? Date.now() - openedAt : 0;
           if (uptime >= STABLE_CONNECTION_MS) {
             attempts = 0;
@@ -170,5 +175,6 @@ export function useRealtime(): RealtimeStatus {
     };
   }, [queryClient]);
 
-  return status;
+  if (phase === 'connected') return 'connected';
+  return phase === 'retrying' ? 'disconnected' : 'connecting';
 }

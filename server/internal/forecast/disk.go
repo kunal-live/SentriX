@@ -246,8 +246,15 @@ func openIncident(ctx context.Context, pool *pgxpool.Pool, f DiskForecast, key s
 	summary := fmt.Sprintf("%s on %s is %.1f%% used and growing %.2f points/day; predicted full in %.1f days (around %s).",
 		f.MountPoint, f.ServerName, f.CurrentPct, f.GrowthPerDay, *f.DaysUntilFull, f.FullAt.UTC().Format("2006-01-02"))
 
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		slog.Error("disk forecast could not start incident transaction", "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+
 	var incidentID string
-	err := pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO incidents (id, server_id, title, severity, status, started_at, summary, source, source_key)
 		VALUES ($1, $2, $3, $4, 'OPEN', NOW(), $5, $6, $7)
 		ON CONFLICT DO NOTHING
@@ -261,12 +268,13 @@ func openIncident(ctx context.Context, pool *pgxpool.Pool, f DiskForecast, key s
 		return
 	}
 
-	_ = incidents.WriteTimelinePool(ctx, pool, incidentID, nil, "OPENED",
-		"Opened automatically by the disk forecast: "+summary)
-	realtime.PublishIncidentUpdated(incidentID, f.ServerID)
-	slog.Warn("disk forecast incident opened", "server_id", f.ServerID, "days", *f.DaysUntilFull)
+	if err := incidents.WriteTimelineTx(ctx, tx, incidentID, nil, "OPENED",
+		"Opened automatically by the disk forecast: "+summary); err != nil {
+		slog.Error("disk forecast failed to record timeline", "error", err)
+		return
+	}
 
-	notifications.EnqueueEvent(ctx, pool, "disk.forecast", f.ServerID, severity, map[string]any{
+	if _, err := notifications.QueueEvent(ctx, tx, "disk.forecast", f.ServerID, severity, map[string]any{
 		"source_type":        "forecast",
 		"server_id":          f.ServerID,
 		"server_name":        f.ServerName,
@@ -278,11 +286,26 @@ func openIncident(ctx context.Context, pool *pgxpool.Pool, f DiskForecast, key s
 		"growth_pct_per_day": f.GrowthPerDay,
 		"days_until_full":    *f.DaysUntilFull,
 		"full_at":            f.FullAt.UTC().Format(time.RFC3339),
-	})
+	}); err != nil {
+		slog.Error("disk forecast failed to queue notification", "error", err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		slog.Error("disk forecast incident commit failed", "error", err)
+		return
+	}
+	realtime.PublishIncidentUpdated(incidentID, f.ServerID)
 }
 
 func resolveIncident(ctx context.Context, pool *pgxpool.Pool, f DiskForecast, key string) {
-	rows, err := pool.Query(ctx, `
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		slog.Error("disk forecast could not start recovery transaction", "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `
 		UPDATE incidents
 		SET status = 'RESOLVED', resolved_at = NOW(), updated_at = NOW()
 		WHERE source = $1 AND source_key = $2
@@ -300,9 +323,11 @@ func resolveIncident(ctx context.Context, pool *pgxpool.Pool, f DiskForecast, ke
 	for _, id := range ids {
 		msg := fmt.Sprintf("Disk trend on %s (%s) is no longer heading for full within %.0f days (now %.1f%% used, %.2f points/day).",
 			f.ServerName, f.MountPoint, resolveDays, f.CurrentPct, f.GrowthPerDay)
-		_ = incidents.WriteTimelinePool(ctx, pool, id, nil, "RESOLVED", msg)
-		realtime.PublishIncidentUpdated(id, f.ServerID)
-		notifications.EnqueueEvent(ctx, pool, "disk.forecast.resolved", f.ServerID, "INFO", map[string]any{
+		if err := incidents.WriteTimelineTx(ctx, tx, id, nil, "RESOLVED", msg); err != nil {
+			slog.Error("disk forecast failed to record timeline", "error", err)
+			return
+		}
+		if _, err := notifications.QueueEvent(ctx, tx, "disk.forecast.resolved", f.ServerID, "INFO", map[string]any{
 			"source_type": "forecast",
 			"server_id":   f.ServerID,
 			"server_name": f.ServerName,
@@ -310,6 +335,16 @@ func resolveIncident(ctx context.Context, pool *pgxpool.Pool, f DiskForecast, ke
 			"mount_point": f.MountPoint,
 			"title":       fmt.Sprintf("Disk trend OK: %s (%s)", f.ServerName, f.MountPoint),
 			"message":     msg,
-		})
+		}); err != nil {
+			slog.Error("disk forecast failed to queue recovery notification", "error", err)
+			return
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		slog.Error("disk forecast recovery commit failed", "error", err)
+		return
+	}
+	for _, id := range ids {
+		realtime.PublishIncidentUpdated(id, f.ServerID)
 	}
 }

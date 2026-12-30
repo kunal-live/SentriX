@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sentrix/server/internal/security"
 )
@@ -97,18 +98,35 @@ func HandleRevokeSession(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 
-		var ownerID string
-		err := pool.QueryRow(r.Context(), `
-			UPDATE refresh_tokens
-			SET revoked_at = NOW()
-			WHERE id = $1
-			  AND revoked_at IS NULL
-			  AND ($2 OR user_id = $3::uuid)
-			RETURNING user_id
-		`, id, actor.Role == "ADMIN", actor.ID).Scan(&ownerID)
+		ctx := r.Context()
+		tx, err := pool.Begin(ctx)
 		if err != nil {
-			// Not found, already revoked, or not the caller's session.
+			http.Error(w, "failed to revoke session", http.StatusInternalServerError)
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		var ownerID string
+		var replacement *string
+		err = tx.QueryRow(ctx, `
+			SELECT user_id, replaced_by_token_id FROM refresh_tokens
+			WHERE id = $1 AND ($2 OR user_id = $3::uuid)
+			FOR UPDATE
+		`, id, actor.Role == "ADMIN", actor.ID).Scan(&ownerID, &replacement)
+		if err == pgx.ErrNoRows {
 			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, "failed to load session", http.StatusInternalServerError)
+			return
+		}
+		if err := revokeRefreshChain(ctx, tx, id, replacement); err != nil {
+			http.Error(w, "failed to revoke session", http.StatusInternalServerError)
+			return
+		}
+		if err := tx.Commit(ctx); err != nil {
+			http.Error(w, "failed to revoke session", http.StatusInternalServerError)
 			return
 		}
 

@@ -33,8 +33,8 @@ func CheckLoginLocked(ctx context.Context, pool *pgxpool.Pool, email string) err
 		if time.Now().Before(*lockedUntil) {
 			return ErrAccountLocked
 		}
-		// Lockout window has expired; transition back to NORMAL state cleanly
-		_ = ResetLoginFailures(ctx, pool, email)
+		// The next failed attempt starts a new window. A read must never
+		// delete a lockout another request created in the meantime.
 	}
 
 	return nil
@@ -52,9 +52,10 @@ func RecordLoginFailure(ctx context.Context, pool *pgxpool.Pool, email string) e
 		)
 		ON CONFLICT (email_lower)
 		DO UPDATE SET
-			failed_count = login_attempts.failed_count + 1,
+			failed_count = CASE WHEN login_attempts.locked_until <= NOW() THEN 1 ELSE login_attempts.failed_count + 1 END,
 			last_failed_at = NOW(),
 			locked_until = CASE
+				WHEN login_attempts.locked_until <= NOW() THEN NULL
 				WHEN login_attempts.failed_count + 1 >= 9 THEN NOW() + INTERVAL '24 hours'
 				WHEN login_attempts.failed_count + 1 >= 7 THEN NOW() + INTERVAL '1 hour'
 				WHEN login_attempts.failed_count + 1 >= 5 THEN NOW() + INTERVAL '15 minutes'

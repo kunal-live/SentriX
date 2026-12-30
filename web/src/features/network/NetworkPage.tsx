@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Network as NetIcon,
   Radio,
@@ -22,7 +22,8 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { MetricCard } from '../../components/ui/Primitives';
-import { api } from '../../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { fetchJSON } from '../../lib/api';
 
 interface TopologyNode {
   id: string;
@@ -115,27 +116,16 @@ interface NetworkDiagnostics {
 }
 
 export function NetworkPage() {
-  const [data, setData] = useState<NetworkDiagnostics | null>(null);
-  const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'topology' | 'heatmap' | 'bandwidth' | 'sockets'>('topology');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-
-  async function loadData() {
-    try {
-      const res = await api.get<NetworkDiagnostics>('/network/diagnostics');
-      setData(res.data);
-    } catch (err) {
-      console.error('Failed to load network diagnostics', err);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, 5000);
-    return () => clearInterval(interval);
-  }, []);
+  const query = useQuery({
+    queryKey: ['network-diagnostics'],
+    queryFn: ({ signal }) => fetchJSON<NetworkDiagnostics>('/network/diagnostics', signal),
+    refetchInterval: 5000,
+  });
+  const data = query.data;
+  const loading = query.isFetching;
+  const loadData = () => query.refetch({ cancelRefetch: false });
 
   // Compute SVG coordinates for auto-discovered topology nodes grouped by Tier (0=Ingress, 1=Service, 2=Data/Ext)
   const positionedNodes = useMemo(() => {
@@ -183,6 +173,11 @@ export function NetworkPage() {
 
   return (
     <div className="space-y-6">
+      {query.isError && (
+        <p role="alert" className="border border-critical/30 p-3 text-sm text-critical">
+          Could not load diagnostics. Use Refresh to try again.
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

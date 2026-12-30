@@ -46,6 +46,7 @@ func reconcileServerStatuses(ctx context.Context, pool *pgxpool.Pool) {
 			SELECT
 				id,
 				name,
+				last_seen_at,
 				status AS old_status,
 				CASE
 					WHEN last_seen_at > NOW() - INTERVAL '30 seconds' THEN 'ONLINE'
@@ -58,6 +59,8 @@ func reconcileServerStatuses(ctx context.Context, pool *pgxpool.Pool) {
 		SET status = c.new_status, updated_at = NOW()
 		FROM computed c
 		WHERE s.id = c.id
+		  AND s.status IS NOT DISTINCT FROM c.old_status
+		  AND s.last_seen_at IS NOT DISTINCT FROM c.last_seen_at
 		  AND s.status IS DISTINCT FROM c.new_status
 		  AND (
 			(s.status = 'ONLINE' AND c.new_status IN ('SUSPECT', 'OFFLINE')) OR

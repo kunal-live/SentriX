@@ -1,0 +1,5 @@
+.git
+.env
+web/dist
+web/node_modules
+web/*.tsbuildinfo

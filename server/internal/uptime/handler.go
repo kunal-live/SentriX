@@ -3,6 +3,7 @@ package uptime
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -212,7 +213,9 @@ func HandleCreateMonitor(pool *pgxpool.Pool) http.HandlerFunc {
 
 		// First check right away so the page isn't empty.
 		if m, err := loadMonitor(r.Context(), pool, id); err == nil {
-			RunOne(r.Context(), pool, m)
+			if _, err := RunOne(r.Context(), pool, m); err != nil && !errors.Is(err, errProbeSuperseded) {
+				slog.Error("failed to apply initial uptime probe", "monitor", m.Name, "error", err)
+			}
 		}
 		api.RespondJSON(w, http.StatusCreated, map[string]any{"id": id})
 	}
@@ -244,6 +247,11 @@ func HandleUpdateMonitor(pool *pgxpool.Pool) http.HandlerFunc {
 				-- A paused or re-pointed monitor starts fresh.
 				state = CASE WHEN $9 = false OR ($3::text IS NOT NULL AND $3::text <> url) THEN 'PENDING' ELSE state END,
 				consecutive_failures = CASE WHEN $9 = false OR ($3::text IS NOT NULL AND $3::text <> url) THEN 0 ELSE consecutive_failures END,
+				last_checked_at = CASE WHEN $9 = false OR ($3::text IS NOT NULL AND $3::text <> url) THEN NULL ELSE last_checked_at END,
+				state_changed_at = CASE WHEN $9 = false OR ($3::text IS NOT NULL AND $3::text <> url) THEN NULL ELSE state_changed_at END,
+				cert_alerted = CASE WHEN $3::text IS NOT NULL AND $3::text <> url THEN false ELSE cert_alerted END,
+				cert_expires_at = CASE WHEN $3::text IS NOT NULL AND $3::text <> url THEN NULL ELSE cert_expires_at END,
+				cert_issuer = CASE WHEN $3::text IS NOT NULL AND $3::text <> url THEN NULL ELSE cert_issuer END,
 				updated_at = NOW()
 			WHERE id = $1
 		`, id, in.Name, in.URL, in.IntervalSeconds, in.TimeoutSeconds, in.ExpectedStatus,
@@ -286,7 +294,16 @@ func HandleCheckNow(pool *pgxpool.Pool) http.HandlerFunc {
 			api.RespondError(w, r, http.StatusNotFound, "NOT_FOUND", "monitor not found")
 			return
 		}
-		res := RunOne(r.Context(), pool, m)
+		res, err := RunOne(r.Context(), pool, m)
+		if errors.Is(err, errProbeSuperseded) {
+			api.RespondError(w, r, http.StatusConflict, "PROBE_SUPERSEDED", "Monitor changed during this check. Refresh the monitor and try again.")
+			return
+		}
+		if err != nil {
+			slog.Error("failed to apply manual uptime probe", "monitor", m.Name, "error", err)
+			api.RespondError(w, r, http.StatusInternalServerError, "PROBE_SAVE_FAILED", "Failed to save the check result.")
+			return
+		}
 		api.RespondJSON(w, http.StatusOK, map[string]any{
 			"ok":              res.OK,
 			"status_code":     res.StatusCode,

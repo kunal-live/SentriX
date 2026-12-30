@@ -93,7 +93,7 @@ export const navSections: NavSection[] = [
       { path: '/audit', label: 'Audit Logs', icon: ShieldCheck },
       { path: '/users', label: 'Team & RBAC', icon: Users },
       { path: '/notifications', label: 'Notification Channels', icon: Bell },
-      { path: '/api-keys', label: 'Developer Platform', icon: Code },
+      { path: '/api-docs', label: 'API Documentation', icon: Code },
     ],
   },
 ];

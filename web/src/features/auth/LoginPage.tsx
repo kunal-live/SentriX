@@ -18,14 +18,19 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const [needsCode, setNeedsCode] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [flow, setFlow] = useState<{
+    step: 'password' | 'two-factor';
+    phase: 'editing' | 'submitting';
+    error?: string;
+  }>({ step: 'password', phase: 'editing' });
+  const needsCode = flow.step === 'two-factor';
+  const submitting = flow.phase === 'submitting';
+  const error = flow.error;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    setError(null);
-    setSubmitting(true);
+    if (submitting) return;
+    setFlow({ step: flow.step, phase: 'submitting' });
 
     try {
       await login(email, password, needsCode ? totpCode : undefined);
@@ -33,18 +38,15 @@ export function LoginPage() {
     } catch (err) {
       const apiErr = err instanceof ApiError ? err : null;
       if (apiErr?.code === 'two_factor_required') {
-        setNeedsCode(true);
-        setError(null);
+        setFlow({ step: 'two-factor', phase: 'editing' });
       } else if (apiErr?.code === 'invalid_two_factor_code') {
         setTotpCode('');
-        setError('That code is not valid. Wait for the next code and try again.');
+        setFlow({ step: 'two-factor', phase: 'editing', error: 'That code is not valid. Wait for the next code and try again.' });
       } else if (apiErr?.status === 429) {
-        setError(apiErr.message);
+        setFlow({ step: flow.step, phase: 'editing', error: apiErr.message });
       } else {
-        setError('Sign-in failed. Check your email and password.');
+        setFlow({ step: 'password', phase: 'editing', error: 'Sign-in failed. Check your email and password.' });
       }
-    } finally {
-      setSubmitting(false);
     }
   }
 

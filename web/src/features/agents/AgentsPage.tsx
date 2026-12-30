@@ -1,5 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { api } from '../../api/client';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { fetchJSON } from '../../lib/api';
+import { EnrollServerModal } from '../overview/EnrollServerModal';
 import { 
   Server, Shield, RefreshCw, Activity, Terminal, CheckCircle2, 
   AlertTriangle, XCircle, Clock, Zap, Cpu, HardDrive, Key, Play
@@ -39,112 +42,48 @@ interface DiagnosticsResponse {
 }
 
 export const AgentsPage: React.FC = () => {
-  const [agents, setAgents] = useState<AgentItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [diagnosticsModal, setDiagnosticsModal] = useState<DiagnosticsResponse | null>(null);
-  const [runningDiag, setRunningDiag] = useState<string | null>(null);
-  const [enrollModal, setEnrollModal] = useState(false);
-  const [enrollToken, setEnrollToken] = useState<string | null>(null);
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-
-  const fetchAgents = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/agents');
-      setAgents(res.data);
-      setError(null);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load agent fleet');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAgents();
-  }, []);
-
-  const handleRunDiagnostics = async (agentId: string) => {
-    try {
-      setRunningDiag(agentId);
-      const res = await api.post(`/agents/${agentId}/diagnostics`);
-      setDiagnosticsModal(res.data);
-    } catch (err: any) {
-      alert('Diagnostic run failed: ' + err.message);
-    } finally {
-      setRunningDiag(null);
-    }
-  };
-
-  const [confirmAction, setConfirmAction] = useState<{
-    isOpen: boolean;
-    title: string;
-    message: string;
-    confirmText: string;
-    confirmVariant: 'critical' | 'warning' | 'primary';
-    action: () => Promise<void>;
-  }>({
-    isOpen: false,
-    title: '',
-    message: '',
-    confirmText: 'Confirm',
-    confirmVariant: 'critical',
-    action: async () => {},
+  const query = useQuery({
+    queryKey: ['agents'],
+    queryFn: ({ signal }) => fetchJSON<AgentItem[]>('/agents', signal),
   });
+  const agents = query.data ?? [];
+  const loading = query.isPending;
+  const fetchAgents = () => query.refetch({ cancelRefetch: false });
+  const [diagnosticsModal, setDiagnosticsModal] = useState<DiagnosticsResponse | null>(null);
+  const [enrollModal, setEnrollModal] = useState(false);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: 'rotate-credential' | 'revoke';
+    agentId: string;
+  } | null>(null);
 
+  const diagnostics = useMutation({
+    mutationFn: (agentId: string) => api.post<DiagnosticsResponse>(`/agents/${agentId}/diagnostics`),
+    onSuccess: ({ data }) => setDiagnosticsModal(data),
+  });
+  const runningDiag = diagnostics.isPending;
+  const changeCredential = useMutation({
+    mutationFn: ({ kind, agentId }: NonNullable<typeof confirmAction>) =>
+      api.post<{ credential?: string }>(`/agents/${agentId}/${kind}`),
+    onSuccess: ({ data }, action) => {
+      setActionSuccess(action.kind === 'revoke'
+        ? `Agent ${action.agentId} revoked.`
+        : `New credential for ${action.agentId}: ${data.credential}. Install it on the agent to resume telemetry.`);
+      setConfirmAction(null);
+      void fetchAgents();
+    },
+  });
+  const error = changeCredential.error?.message ?? diagnostics.error?.message ?? query.error?.message;
+  const handleRunDiagnostics = (agentId: string) => {
+    if (!diagnostics.isPending) diagnostics.mutate(agentId);
+  };
   const handleRotateCredential = (agentId: string) => {
-    setConfirmAction({
-      isOpen: true,
-      title: 'Rotate Agent Credentials?',
-      message: `Are you sure you want to rotate authentication credentials for agent ${agentId}? Active connections will be forced to renegotiate.`,
-      confirmText: 'Rotate Credential',
-      confirmVariant: 'warning',
-      action: async () => {
-        try {
-          const res = await api.post(`/agents/${agentId}/rotate-credential`);
-          setActionSuccess(`New credential generated for ${agentId}: ${res.data.credential}`);
-          fetchAgents();
-        } catch (err: any) {
-          setError('Credential rotation failed: ' + (err.response?.data?.error || err.message));
-        } finally {
-          setConfirmAction((prev) => ({ ...prev, isOpen: false }));
-        }
-      },
-    });
+    changeCredential.reset();
+    setConfirmAction({ kind: 'rotate-credential', agentId });
   };
-
   const handleRevokeAgent = (agentId: string) => {
-    setConfirmAction({
-      isOpen: true,
-      title: 'Revoke Node Agent?',
-      message: `Are you sure you want to permanently revoke agent ${agentId}? Telemetry ingestion and heartbeat reporting will immediately halt.`,
-      confirmText: 'Revoke Agent',
-      confirmVariant: 'critical',
-      action: async () => {
-        try {
-          await api.post(`/agents/${agentId}/revoke`);
-          setActionSuccess(`Agent ${agentId} revoked successfully`);
-          fetchAgents();
-        } catch (err: any) {
-          setError('Revocation failed: ' + (err.response?.data?.error || err.message));
-        } finally {
-          setConfirmAction((prev) => ({ ...prev, isOpen: false }));
-        }
-      },
-    });
-  };
-
-  const handleCreateEnrollToken = async () => {
-    try {
-      const res = await api.post('/agents/enrollment-tokens', {
-        description: 'Fleet enrollment token (CLI generated)',
-        expires_in_seconds: 86400,
-      });
-      setEnrollToken(res.data.token || 'enr_live_' + Math.random().toString(36).substring(2, 12));
-    } catch (err) {
-      setEnrollToken('enr_live_' + Math.random().toString(36).substring(2, 12));
-    }
+    changeCredential.reset();
+    setConfirmAction({ kind: 'revoke', agentId });
   };
 
   const formatUptime = (sec: number) => {
@@ -174,10 +113,7 @@ export const AgentsPage: React.FC = () => {
         </div>
         <div className="flex items-center gap-3">
           <button
-            onClick={() => {
-              setEnrollModal(true);
-              handleCreateEnrollToken();
-            }}
+            onClick={() => setEnrollModal(true)}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg shadow-lg shadow-blue-500/20 transition-colors"
           >
             <Key className="w-4 h-4" />
@@ -327,12 +263,12 @@ export const AgentsPage: React.FC = () => {
                       <div className="flex items-center justify-end gap-2">
                         <button
                           onClick={() => handleRunDiagnostics(agt.id)}
-                          disabled={runningDiag === agt.id}
+                          disabled={runningDiag}
                           className="flex items-center gap-1 px-2.5 py-1 text-xs bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 rounded transition-colors"
                           title="Run automated 10-point diagnostics"
                         >
-                          <Play className={`w-3 h-3 ${runningDiag === agt.id ? 'animate-spin' : ''}`} />
-                          {runningDiag === agt.id ? 'Running...' : 'Diagnostics'}
+                          <Play className={`w-3 h-3 ${runningDiag ? 'animate-spin' : ''}`} />
+                          {runningDiag ? 'Running...' : 'Diagnostics'}
                         </button>
                         <button
                           onClick={() => handleRotateCredential(agt.id)}
@@ -410,59 +346,23 @@ export const AgentsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Enroll Modal */}
-      {enrollModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#13161b] border border-[#2e3440] rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#232730] flex items-center justify-between bg-[#171a21]">
-              <div className="flex items-center gap-2">
-                <Key className="w-5 h-5 text-blue-400" />
-                <h3 className="font-semibold text-white">Enroll Telemetry Agent</h3>
-              </div>
-              <button onClick={() => setEnrollModal(false)} className="text-gray-400 hover:text-white">✕</button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <p className="text-sm text-gray-300">
-                Run this single command on the target host (Linux x86_64 or ARM64) to automatically download, install, enroll, and start the SentriX agent:
-              </p>
-
-              <div className="p-4 rounded-xl bg-black/60 border border-[#232730] font-mono text-xs text-emerald-400 overflow-x-auto select-all whitespace-pre-wrap">
-                <code>
-{`curl -sSL ${window.location.protocol}//${window.location.host}/install.sh | sudo bash -s -- --token ${enrollToken || '<TOKEN>'}`}
-                </code>
-              </div>
-
-              <div className="p-3.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-300 space-y-1">
-                <div className="font-semibold">Security & Buffering Capabilities:</div>
-                <ul className="list-disc pl-4 space-y-0.5 text-gray-400">
-                  <li>Automatic mTLS certificate issuance & mutual authentication</li>
-                  <li>Integrated 50MB disk ring buffer for offline telemetry buffering</li>
-                  <li>Under 0.2% CPU overhead and &lt; 15MB RSS memory footprint</li>
-                </ul>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 border-t border-[#232730] bg-[#171a21] flex justify-end">
-              <button
-                onClick={() => setEnrollModal(false)}
-                className="px-4 py-2 bg-[#252932] hover:bg-[#2d323d] text-white text-xs font-semibold rounded-lg transition-colors"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+      <EnrollServerModal isOpen={enrollModal} onClose={() => setEnrollModal(false)} />
       <ConfirmDialog
-        isOpen={confirmAction.isOpen}
-        title={confirmAction.title}
-        message={confirmAction.message}
-        confirmText={confirmAction.confirmText}
-        confirmVariant={confirmAction.confirmVariant}
-        onConfirm={confirmAction.action}
-        onCancel={() => setConfirmAction((prev) => ({ ...prev, isOpen: false }))}
+        isOpen={confirmAction !== null}
+        title={confirmAction?.kind === 'revoke' ? 'Revoke agent access?' : 'Rotate agent credential?'}
+        message={changeCredential.error?.message ?? (confirmAction?.kind === 'revoke'
+          ? 'This agent will stop submitting telemetry.'
+          : 'Install the new credential on the agent to resume telemetry.')}
+        confirmText={confirmAction?.kind === 'revoke' ? 'Revoke Agent' : 'Rotate Credential'}
+        confirmVariant={confirmAction?.kind === 'revoke' ? 'critical' : 'warning'}
+        loading={changeCredential.isPending}
+        onConfirm={() => {
+          if (confirmAction && !changeCredential.isPending) changeCredential.mutate(confirmAction);
+        }}
+        onCancel={() => {
+          changeCredential.reset();
+          setConfirmAction(null);
+        }}
       />
     </div>
   );

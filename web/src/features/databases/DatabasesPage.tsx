@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   Database,
   Layers,
@@ -16,7 +16,8 @@ import {
   Server,
 } from 'lucide-react';
 import { MetricCard } from '../../components/ui/Primitives';
-import { api } from '../../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { fetchJSON } from '../../lib/api';
 
 interface PostgresDiagnostics {
   instance_name: string;
@@ -111,28 +112,17 @@ interface PostgresDiagnostics {
 }
 
 export function DatabasesPage() {
-  const [data, setData] = useState<PostgresDiagnostics | null>(null);
-  const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'analytics' | 'indexes' | 'pool' | 'active' | 'locks'>('analytics');
-  const [slowThreshold, setSlowThreshold] = useState<number>(100);
+  const [slowThreshold, setSlowThreshold] = useState(100);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  async function loadData(threshold = slowThreshold) {
-    try {
-      const res = await api.get<PostgresDiagnostics>(`/databases/postgres?slow_threshold_ms=${threshold}`);
-      setData(res.data);
-    } catch (err) {
-      console.error('Failed to load database diagnostics', err);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    loadData(slowThreshold);
-    const interval = setInterval(() => loadData(slowThreshold), 5000);
-    return () => clearInterval(interval);
-  }, [slowThreshold]);
+  const query = useQuery({
+    queryKey: ['postgres-diagnostics', slowThreshold],
+    queryFn: ({ signal }) => fetchJSON<PostgresDiagnostics>(`/databases/postgres?slow_threshold_ms=${slowThreshold}`, signal),
+    refetchInterval: 5000,
+  });
+  const data = query.data;
+  const loading = query.isFetching;
+  const loadData = () => query.refetch({ cancelRefetch: false });
 
   function copySQL(id: string, sql: string) {
     navigator.clipboard.writeText(sql);
@@ -144,6 +134,11 @@ export function DatabasesPage() {
 
   return (
     <div className="space-y-6">
+      {query.isError && (
+        <p role="alert" className="border border-critical/30 p-3 text-sm text-critical">
+          Could not load diagnostics. Use Refresh to try again.
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -175,7 +170,7 @@ export function DatabasesPage() {
             <span>{sizeGB} GB</span>
           </div>
           <button
-            onClick={() => loadData(slowThreshold)}
+            onClick={loadData}
             className="p-2 rounded-xl bg-surface border border-border hover:border-primary/50 text-muted hover:text-white transition-colors"
             title="Refresh diagnostics"
           >

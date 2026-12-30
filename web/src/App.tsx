@@ -96,8 +96,8 @@ function App() {
             <Route path="/audit" element={<Page><AuditLogsPage /></Page>} />
             <Route path="/users" element={<Page><UsersPage /></Page>} />
             <Route path="/notifications" element={<Page><NotificationsPage /></Page>} />
-            <Route path="/api-keys" element={<Page><DeveloperPlatformPage /></Page>} />
-            <Route path="/api-docs" element={<Navigate to="/api-keys" replace />} />
+            <Route path="/api-docs" element={<Page><DeveloperPlatformPage /></Page>} />
+            <Route path="/api-keys" element={<Navigate to="/api-docs" replace />} />
 
             {/* Catch-all */}
             <Route path="*" element={<Navigate to="/" replace />} />

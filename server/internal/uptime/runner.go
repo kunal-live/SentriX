@@ -2,6 +2,7 @@ package uptime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -19,6 +20,8 @@ const (
 	parallelism = 8
 )
 
+var errProbeSuperseded = errors.New("monitor changed while the probe was running")
+
 type monitorRow struct {
 	ID                  string
 	Name                string
@@ -31,6 +34,8 @@ type monitorRow struct {
 	ConsecutiveFailures int
 	StateChangedAt      *time.Time
 	CertAlerted         bool
+	LastCheckedAt       *time.Time
+	UpdatedAt           time.Time
 }
 
 // StartRunner probes every due monitor every 15 seconds.
@@ -72,7 +77,9 @@ func runDue(ctx context.Context, pool *pgxpool.Pool) {
 		go func(m monitorRow) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			RunOne(ctx, pool, m)
+			if _, err := RunOne(ctx, pool, m); err != nil && !errors.Is(err, errProbeSuperseded) {
+				slog.Error("uptime runner failed to apply probe", "monitor", m.Name, "error", err)
+			}
 		}(m)
 	}
 	wg.Wait()
@@ -80,13 +87,13 @@ func runDue(ctx context.Context, pool *pgxpool.Pool) {
 
 const selectMonitors = `
 	SELECT id::text, name, url, timeout_seconds, expected_status, failure_threshold,
-	       cert_warn_days, state, consecutive_failures, state_changed_at, cert_alerted
+	       cert_warn_days, state, consecutive_failures, state_changed_at, cert_alerted, last_checked_at, updated_at
 	FROM uptime_monitors`
 
 func scanMonitor(row pgx.CollectableRow) (monitorRow, error) {
 	var m monitorRow
 	err := row.Scan(&m.ID, &m.Name, &m.URL, &m.TimeoutSeconds, &m.ExpectedStatus, &m.FailureThreshold,
-		&m.CertWarnDays, &m.State, &m.ConsecutiveFailures, &m.StateChangedAt, &m.CertAlerted)
+		&m.CertWarnDays, &m.State, &m.ConsecutiveFailures, &m.StateChangedAt, &m.CertAlerted, &m.LastCheckedAt, &m.UpdatedAt)
 	return m, err
 }
 
@@ -100,16 +107,14 @@ func loadMonitor(ctx context.Context, pool *pgxpool.Pool, id string) (monitorRow
 
 // RunOne probes a monitor, stores the result, moves its UP/DOWN state and
 // sends notifications on state changes and certificate expiry.
-func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
+func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) (ProbeResult, error) {
 	res := Probe(ctx, m.URL, time.Duration(m.TimeoutSeconds)*time.Second, m.ExpectedStatus)
 
-	_, err := pool.Exec(ctx, `
-		INSERT INTO uptime_results (time, monitor_id, ok, status_code, latency_ms, error)
-		VALUES (NOW(), $1, $2, NULLIF($3, 0), $4, NULLIF($5, ''))
-	`, m.ID, res.OK, res.StatusCode, res.LatencyMs, res.Error)
+	tx, err := pool.Begin(ctx)
 	if err != nil {
-		slog.Error("uptime runner failed to store result", "monitor", m.Name, "error", err)
+		return res, err
 	}
+	defer tx.Rollback(ctx)
 
 	prev := m.State
 	failures := m.ConsecutiveFailures
@@ -124,8 +129,7 @@ func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
 		}
 	}
 	if !canTransitionMonitorState(prev, state) {
-		slog.Error("uptime runner rejected invalid monitor state transition", "monitor", m.Name, "from", prev, "to", state)
-		return res
+		return res, fmt.Errorf("invalid monitor state transition: %s -> %s", prev, state)
 	}
 
 	certAlerted := m.CertAlerted
@@ -140,7 +144,7 @@ func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
 		}
 	}
 
-	_, err = pool.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE uptime_monitors SET
 			state = $2,
 			consecutive_failures = $3,
@@ -153,10 +157,20 @@ func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
 			cert_issuer = COALESCE(NULLIF($8, ''), cert_issuer),
 			cert_alerted = $9
 		WHERE id = $1
-	`, m.ID, state, failures, res.StatusCode, res.LatencyMs, res.Error, res.CertExpiry, res.CertIssuer, certAlerted)
+		  AND last_checked_at IS NOT DISTINCT FROM $10
+		  AND updated_at = $11
+	`, m.ID, state, failures, res.StatusCode, res.LatencyMs, res.Error, res.CertExpiry, res.CertIssuer, certAlerted, m.LastCheckedAt, m.UpdatedAt)
 	if err != nil {
-		slog.Error("uptime runner failed to update monitor", "monitor", m.Name, "error", err)
-		return res
+		return res, err
+	}
+	if tag.RowsAffected() == 0 {
+		return res, errProbeSuperseded
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO uptime_results (time, monitor_id, ok, status_code, latency_ms, error)
+		VALUES (NOW(), $1, $2, NULLIF($3, 0), $4, NULLIF($5, ''))
+	`, m.ID, res.OK, res.StatusCode, res.LatencyMs, res.Error); err != nil {
+		return res, err
 	}
 
 	base := func() map[string]any {
@@ -175,8 +189,9 @@ func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
 		p["title"] = "Website down: " + m.Name
 		p["message"] = fmt.Sprintf("%s is not responding correctly: %s", m.URL, res.Error)
 		p["error"] = res.Error
-		notifications.EnqueueEvent(ctx, pool, "monitor.down", "", "CRITICAL", p)
-		slog.Warn("uptime monitor down", "monitor", m.Name, "error", res.Error)
+		if _, err := notifications.QueueEvent(ctx, tx, "monitor.down", "", "CRITICAL", p); err != nil {
+			return res, err
+		}
 	}
 	if state == "UP" && prev == "DOWN" {
 		p := base()
@@ -186,8 +201,9 @@ func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
 		}
 		p["title"] = "Website back up: " + m.Name
 		p["message"] = fmt.Sprintf("%s is responding again%s (HTTP %d, %d ms).", m.URL, down, res.StatusCode, res.LatencyMs)
-		notifications.EnqueueEvent(ctx, pool, "monitor.up", "", "INFO", p)
-		slog.Info("uptime monitor recovered", "monitor", m.Name)
+		if _, err := notifications.QueueEvent(ctx, tx, "monitor.up", "", "INFO", p); err != nil {
+			return res, err
+		}
 	}
 	if notifyCert {
 		p := base()
@@ -201,8 +217,9 @@ func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) ProbeResult {
 		if days <= 3 {
 			sev = "CRITICAL"
 		}
-		notifications.EnqueueEvent(ctx, pool, "ssl.expiring", "", sev, p)
-		slog.Warn("ssl certificate expiring", "monitor", m.Name, "days_left", days)
+		if _, err := notifications.QueueEvent(ctx, tx, "ssl.expiring", "", sev, p); err != nil {
+			return res, err
+		}
 	}
-	return res
+	return res, tx.Commit(ctx)
 }

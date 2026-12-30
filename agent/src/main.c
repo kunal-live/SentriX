@@ -368,8 +368,10 @@ int main(int argc, char *argv[]) {
         }
         if (g_stop) break;
 
-        // 2. Send the current frame, or spool it if the server is unreachable.
-        TxResult r = link_up
+        // Preserve sequence order while draining. Sending a newer live frame
+        // first would make the server reject older frames still on disk.
+        const int backlog = spool_buf.items_queued > 0;
+        TxResult r = link_up && !backlog
             ? send_telemetry(config.server_host, config.server_port, "/api/v1/agent/telemetry", json_buffer, config.auth_token)
             : TX_RETRY;
         if (r == TX_AUTH) {
@@ -388,11 +390,12 @@ int main(int argc, char *argv[]) {
                 printf("[State] Transition -> %s\n", next == AGENT_STATE_ONLINE ? "ONLINE_STREAMING" : "DRAINING_BUFFER");
             }
         } else {
-            if (transport_state != AGENT_STATE_SPOOLING) {
+            if (!backlog) link_up = 0;
+            if (!link_up && transport_state != AGENT_STATE_SPOOLING) {
                 transport_state = AGENT_STATE_SPOOLING;
                 printf("[State] Transition -> OFFLINE_SPOOLING\n");
             }
-            printf("Telemetry dispatch failed. Spooling frame to local buffer...\n");
+            printf("Queueing current telemetry frame to preserve delivery order.\n");
             if (buffer_push(&spool_buf, json_buffer, strlen(json_buffer)) == 0) {
                 printf("[Spool] Frame spooled successfully (%d items in queue, %zu bytes).\n",
                        spool_buf.items_queued, spool_buf.current_bytes);

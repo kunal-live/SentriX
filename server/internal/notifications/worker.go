@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -41,13 +42,7 @@ func StartWorker(ctx context.Context, pool *pgxpool.Pool) {
 	}
 }
 
-// jobLease is how long a claimed job is hidden from other pollers. If this
-// process dies mid-delivery, the job becomes due again after the lease.
-const jobLease = 2 * time.Minute
-
 func processDueJobs(ctx context.Context, pool *pgxpool.Pool) {
-	// Jobs that ran out of attempts without being marked would otherwise sit in
-	// PENDING/RETRYING forever, since the claim below never selects them.
 	if _, err := pool.Exec(ctx, `
 		UPDATE notification_jobs
 		SET status = 'FAILED', last_error = COALESCE(last_error, 'max attempts exhausted'), updated_at = NOW()
@@ -56,55 +51,44 @@ func processDueJobs(ctx context.Context, pool *pgxpool.Pool) {
 		slog.Error("failed to sweep exhausted notification jobs", "error", err)
 	}
 
-	jobs, err := claimDueJobs(ctx, pool)
-	if err != nil {
-		slog.Error("failed to claim notification jobs", "error", err)
-		return
-	}
-
-	// Each job gets its own transaction: a failure on one job must not roll back
-	// the SENT status of jobs whose webhooks were already delivered.
-	for _, job := range jobs {
-		tx, err := pool.Begin(ctx)
+	for range 20 {
+		processed, err := deliverNextJob(ctx, pool)
 		if err != nil {
-			slog.Error("failed to begin notification job tx", "job_id", job.ID, "error", err)
-			continue
+			slog.Error("failed to process notification job", "error", err)
+			return
 		}
-		processJob(ctx, tx, job)
-		if err := tx.Commit(ctx); err != nil {
-			slog.Error("failed to commit notification job", "job_id", job.ID, "error", err)
+		if !processed {
+			return
 		}
-		_ = tx.Rollback(ctx)
 	}
 }
 
-// claimDueJobs atomically leases up to 20 due jobs by pushing next_attempt_at
-// forward, and returns them fully read so no result set stays open while the
-// jobs are processed (pgx cannot run other statements on a busy connection).
-func claimDueJobs(ctx context.Context, pool *pgxpool.Pool) ([]jobRow, error) {
-	rows, err := pool.Query(ctx, `
-		UPDATE notification_jobs
-		SET next_attempt_at = NOW() + $1::interval, updated_at = NOW()
-		WHERE id IN (
-			SELECT id
-			FROM notification_jobs
-			WHERE status IN ('PENDING', 'RETRYING')
-			  AND attempts < max_attempts
-			  AND next_attempt_at <= NOW()
-			ORDER BY next_attempt_at ASC
-			LIMIT 20
-			FOR UPDATE SKIP LOCKED
-		)
-		RETURNING id, channel_id, status, attempts, max_attempts, payload
-	`, fmt.Sprintf("%d seconds", int(jobLease.Seconds())))
+// The row lock is the delivery claim. Only the worker that owns the lock
+// sends the request, and a disconnected worker releases the claim.
+func deliverNextJob(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
+	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobRow, error) {
-		var job jobRow
-		err := row.Scan(&job.ID, &job.ChannelID, &job.Status, &job.Attempts, &job.MaxAttempts, &job.Payload)
-		return job, err
-	})
+	defer tx.Rollback(ctx)
+
+	var job jobRow
+	err = tx.QueryRow(ctx, `
+		SELECT id, channel_id, status, attempts, max_attempts, payload
+		FROM notification_jobs
+		WHERE status IN ('PENDING', 'RETRYING')
+		  AND attempts < max_attempts AND next_attempt_at <= NOW()
+		ORDER BY next_attempt_at, id
+		LIMIT 1 FOR UPDATE SKIP LOCKED
+	`).Scan(&job.ID, &job.ChannelID, &job.Status, &job.Attempts, &job.MaxAttempts, &job.Payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	processJob(ctx, tx, job)
+	return true, tx.Commit(ctx)
 }
 
 func processJob(ctx context.Context, tx pgx.Tx, job jobRow) {
@@ -142,7 +126,7 @@ func processJob(ctx context.Context, tx pgx.Tx, job jobRow) {
 		return
 	}
 
-	statusCode, err := sendWebhook(ctx, cfg.URL, job.Payload)
+	statusCode, err := sendWebhook(ctx, cfg.URL, job.Payload, job.ID)
 
 	if err == nil {
 		if !canTransitionNotificationJob(job.Status, "SENT") {
@@ -207,7 +191,7 @@ func processJob(ctx context.Context, tx pgx.Tx, job jobRow) {
 	insertDelivery(ctx, tx, job.ID, "FAILED", statusCode, err.Error())
 }
 
-func sendWebhook(ctx context.Context, url string, payload []byte) (int, error) {
+func sendWebhook(ctx context.Context, url string, payload []byte, deliveryID string) (int, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -224,6 +208,9 @@ func sendWebhook(ctx context.Context, url string, payload []byte) (int, error) {
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "SentriX-Notifier")
+	if deliveryID != "" {
+		req.Header.Set("X-SentriX-Delivery-ID", deliveryID)
+	}
 
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	transport := &http.Transport{

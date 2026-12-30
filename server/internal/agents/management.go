@@ -278,7 +278,7 @@ func HandleRevokeAgent(pool *pgxpool.Pool) http.HandlerFunc {
 			UPDATE agents
 			SET
 				status = 'REVOKED',
-				revoked_at = NOW()
+				revoked_at = COALESCE(revoked_at, NOW())
 			WHERE id = $1
 			RETURNING name
 		`, agentID).Scan(&agentName)

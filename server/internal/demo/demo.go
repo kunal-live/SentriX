@@ -1863,9 +1863,6 @@ func RegisterDemoRoutes(r chi.Router, bus *realtime.Bus, hub *realtime.Hub, tick
 		r.Get("/security/sso", security.HandleGetSSOConfig(nil))
 
 		// Phase 24: Developer Platform & Scoped API Keys
-		r.Get("/api-keys", developer.HandleListAPIKeys(nil))
-		r.Post("/api-keys", developer.HandleCreateAPIKey(nil))
-		r.Delete("/api-keys/{id}", developer.HandleRevokeAPIKey(nil))
 		r.Get("/openapi.json", developer.HandleGetOpenAPISpec(nil))
 
 		// Phase 21: Advanced Database & Network Diagnostics

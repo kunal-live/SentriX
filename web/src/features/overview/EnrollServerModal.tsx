@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { X, Copy, Check, Terminal, Shield, RefreshCw, Server, ArrowRight } from 'lucide-react';
 import { mutateJSON } from '../../lib/api';
 
@@ -14,47 +15,52 @@ interface EnrollServerModalProps {
 }
 
 export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
-  const [tokenData, setTokenData] = useState<EnrollTokenResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const automaticRequest = useRef(false);
+  const token = useMutation({
+    mutationFn: () => mutateJSON<EnrollTokenResponse>(
+      '/agents/enrollment-tokens',
+      'POST',
+      { description: 'Manual Fleet Enrollment', expires_in_seconds: 86400 }
+    ),
+  });
+  const { data: tokenData, isPending: loading, error, mutate: generateToken } = token;
+  const copied = copyStatus === 'copied';
+  const validToken = tokenData && Date.parse(tokenData.expires_at) > Date.now() ? tokenData : null;
 
   const serverOrigin = `${window.location.protocol}//${window.location.host}`;
 
-  async function generateToken() {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await mutateJSON<EnrollTokenResponse>(
-        '/agents/enrollment-tokens',
-        'POST',
-        { description: 'Manual Fleet Enrollment', expires_in_seconds: 86400 }
-      );
-      setTokenData(res);
-    } catch (err: any) {
-      setError(err.message || 'Failed to generate enrollment token');
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!isOpen) {
+      automaticRequest.current = false;
+      setCopyStatus('idle');
+      return;
     }
-  }
+    if (automaticRequest.current) return;
+    automaticRequest.current = true;
+    if (!validToken && !loading) generateToken();
+  }, [isOpen, validToken, loading, generateToken]);
 
   useEffect(() => {
-    if (isOpen && !tokenData) {
-      generateToken();
-    }
-  }, [isOpen]);
+    if (copyStatus === 'idle') return;
+    const timer = window.setTimeout(() => setCopyStatus('idle'), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copyStatus]);
 
   if (!isOpen) return null;
 
-  const installCommand = tokenData
-    ? `curl -sSL ${serverOrigin}/install.sh | sudo bash -s -- --token ${tokenData.token}`
+  const installCommand = validToken
+    ? `curl -sSL ${serverOrigin}/install.sh | sudo bash -s -- --token ${validToken.token}`
     : '';
 
-  function handleCopy() {
+  async function handleCopy() {
     if (!installCommand) return;
-    navigator.clipboard.writeText(installCommand);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(installCommand);
+      setCopyStatus('copied');
+    } catch {
+      setCopyStatus('failed');
+    }
   }
 
   return (
@@ -88,7 +94,10 @@ export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
                 1. Single-Use Enrollment Credential
               </span>
               <button
-                onClick={generateToken}
+                onClick={() => {
+                  setCopyStatus('idle');
+                  generateToken();
+                }}
                 disabled={loading}
                 className="text-xs text-primary-light hover:underline flex items-center gap-1.5 font-mono"
               >
@@ -99,7 +108,7 @@ export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
 
             {error && (
               <div className="p-3 rounded-xl bg-critical/10 border border-critical/30 text-critical text-xs">
-                {error}
+                {error.message}
               </div>
             )}
 
@@ -107,10 +116,10 @@ export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
               <div className="flex items-center gap-2 truncate">
                 <Shield size={14} className="text-healthy shrink-0" />
                 <span className="text-white truncate">
-                  {loading ? 'Generating secure token...' : tokenData?.token || '—'}
+                  {loading ? 'Generating secure token...' : validToken?.token || '—'}
                 </span>
               </div>
-              <span className="text-[10px] text-muted shrink-0 ml-2">Valid for 24h</span>
+              {validToken && <span className="text-[10px] text-muted shrink-0 ml-2">Expires {new Date(validToken.expires_at).toLocaleString()}</span>}
             </div>
           </div>
 
@@ -147,8 +156,9 @@ export function EnrollServerModal({ isOpen, onClose }: EnrollServerModalProps) {
 
             {/* break-all: the token has no spaces, so it must be allowed to wrap anywhere. */}
             <pre className="p-4 rounded-xl bg-background border border-border font-mono text-xs text-emerald-400 whitespace-pre-wrap break-all leading-relaxed selection:bg-primary/30">
-              {installCommand || 'Preparing install script...'}
+              {installCommand || (loading ? 'Preparing install script…' : 'Generate a token to get the install command.')}
             </pre>
+            {copyStatus === 'failed' && <p role="alert" className="text-xs text-critical">Could not copy the command. Select and copy it manually.</p>}
           </div>
 
           {/* Instructions checklist */}

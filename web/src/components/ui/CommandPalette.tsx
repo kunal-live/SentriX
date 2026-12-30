@@ -155,10 +155,10 @@ export function CommandPalette({
     },
     {
       id: 'nav-apikeys',
-      title: 'Developer Platform & Scoped API Keys',
+      title: 'API Documentation',
       category: 'Navigation',
       icon: Code,
-      action: () => navigate('/api-keys'),
+      action: () => navigate('/api-docs'),
       shortcut: 'G P',
     },
     {

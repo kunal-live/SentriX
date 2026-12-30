@@ -438,18 +438,56 @@ func HandleLogout(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		if req.RefreshToken != "" {
-			tokenHash := hashRefreshToken(req.RefreshToken)
-			_, _ = pool.Exec(r.Context(), `
-				UPDATE refresh_tokens
-				SET revoked_at = NOW()
-				WHERE token_hash = $1
-				  AND revoked_at IS NULL
-			`, tokenHash)
+			if err := revokeRefreshSession(r.Context(), pool, hashRefreshToken(req.RefreshToken)); err != nil {
+				http.Error(w, "failed to revoke session", http.StatusInternalServerError)
+				return
+			}
 		}
 
 		setRefreshTokenCookie(w, r, "", -1)
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func revokeRefreshSession(ctx context.Context, pool *pgxpool.Pool, tokenHash string) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var id string
+	var replacement *string
+	err = tx.QueryRow(ctx, `
+		SELECT id, replaced_by_token_id FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE
+	`, tokenHash).Scan(&id, &replacement)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := revokeRefreshChain(ctx, tx, id, replacement); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func revokeRefreshChain(ctx context.Context, tx pgx.Tx, id string, replacement *string) error {
+	// A refresh in another tab may have already rotated the cookie presented
+	// by logout. Follow the chain under the same row locks used for rotation.
+	for replacement != nil {
+		id = *replacement
+		if err := tx.QueryRow(ctx, `
+			SELECT replaced_by_token_id FROM refresh_tokens WHERE id = $1 FOR UPDATE
+		`, id).Scan(&replacement); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL
+	`, id)
+	return err
 }
 
 // GET /api/v1/auth/me

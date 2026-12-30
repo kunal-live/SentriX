@@ -408,7 +408,7 @@ func HandleTestChannel(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		testPayload := []byte(`{"text":"[SentriX Test Alert] This is a verification test ping from your SentriX cluster."}`)
-		status, err := sendWebhook(r.Context(), rawURL, testPayload)
+		status, err := sendWebhook(r.Context(), rawURL, testPayload, "")
 		if err != nil {
 			http.Error(w, fmt.Sprintf("test webhook delivery failed: %v", err), http.StatusBadGateway)
 			return

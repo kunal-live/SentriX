@@ -77,56 +77,93 @@ func openOfflineIncidents(ctx context.Context, pool *pgxpool.Pool) {
 			continue
 		}
 
-		title := fmt.Sprintf("Server offline: %s", srv.Name)
-		summary := fmt.Sprintf("No heartbeat from %s since %s.", srv.Name, srv.LastSeen.UTC().Format(time.RFC3339))
-
-		var incidentID string
-		err := pool.QueryRow(ctx, `
-			INSERT INTO incidents (id, server_id, title, severity, status, started_at, summary, source)
-			VALUES ($1, $2, $3, $4, 'OPEN', NOW(), $5, $6)
-			ON CONFLICT DO NOTHING
-			RETURNING id
-		`, uuid.New(), srv.ID, title, offlineSeverity, summary, incidentSourceOffline).Scan(&incidentID)
-		if err == pgx.ErrNoRows {
-			continue // another replica opened it first
-		}
-		if err != nil {
+		if err := openOfflineIncident(ctx, pool, srv); err != nil {
 			slog.Error("offline monitor failed to open incident", "server_id", srv.ID, "error", err)
-			continue
 		}
-
-		_ = incidents.WriteTimelinePool(ctx, pool, incidentID, nil, "OPENED",
-			"Server stopped sending heartbeats. Opened automatically by the server monitor.")
-		realtime.PublishIncidentUpdated(incidentID, srv.ID)
-		slog.Warn("server offline incident opened", "server_id", srv.ID, "name", srv.Name, "incident_id", incidentID)
-
-		notifications.EnqueueServerNotification(ctx, pool, notifications.ServerEventParams{
-			EventType:  "server.offline",
-			ServerID:   srv.ID,
-			ServerName: srv.Name,
-			IncidentID: incidentID,
-			Severity:   offlineSeverity,
-			Title:      title,
-			Message:    summary,
-			LastSeenAt: srv.LastSeen,
-		})
 	}
 }
 
+func openOfflineIncident(ctx context.Context, pool *pgxpool.Pool, srv offlineServer) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var currentID string
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM servers
+		WHERE id = $1 AND status = 'OFFLINE' AND last_seen_at = $2
+		FOR UPDATE
+	`, srv.ID, srv.LastSeen).Scan(&currentID)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	title := fmt.Sprintf("Server offline: %s", srv.Name)
+	summary := fmt.Sprintf("No heartbeat from %s since %s.", srv.Name, srv.LastSeen.UTC().Format(time.RFC3339))
+	var incidentID string
+	err = tx.QueryRow(ctx, `
+		INSERT INTO incidents (id, server_id, title, severity, status, started_at, summary, source)
+		SELECT $1, $2, $3, $4, 'OPEN', NOW(), $5, $6
+		WHERE NOT EXISTS (
+			SELECT 1 FROM incidents WHERE server_id = $2 AND source = $6 AND started_at >= $7
+		)
+		ON CONFLICT DO NOTHING
+		RETURNING id
+	`, uuid.New(), currentID, title, offlineSeverity, summary, incidentSourceOffline, srv.LastSeen).Scan(&incidentID)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := incidents.WriteTimelineTx(ctx, tx, incidentID, nil, "OPENED",
+		"Server stopped sending heartbeats. Opened automatically by the server monitor."); err != nil {
+		return err
+	}
+	if err := notifications.QueueServerNotification(ctx, tx, notifications.ServerEventParams{
+		EventType: "server.offline", ServerID: srv.ID, ServerName: srv.Name, IncidentID: incidentID,
+		Severity: offlineSeverity, Title: title, Message: summary, LastSeenAt: srv.LastSeen,
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	realtime.PublishIncidentUpdated(incidentID, srv.ID)
+	return nil
+}
+
 func resolveOfflineIncidents(ctx context.Context, pool *pgxpool.Pool) {
-	rows, err := pool.Query(ctx, `
+	if err := resolveAndNotifyOfflineIncidents(ctx, pool); err != nil {
+		slog.Error("offline monitor failed to resolve incidents", "error", err)
+	}
+}
+
+func resolveAndNotifyOfflineIncidents(ctx context.Context, pool *pgxpool.Pool) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `
 		UPDATE incidents i
 		SET status = 'RESOLVED', resolved_at = NOW(), updated_at = NOW()
 		FROM servers s
 		WHERE i.server_id = s.id
 		  AND s.status = 'ONLINE'
+		  AND s.last_seen_at >= i.started_at
 		  AND i.source = $1
 		  AND i.status IN ('OPEN', 'ACKNOWLEDGED', 'INVESTIGATING')
 		RETURNING i.id, s.id, s.name, s.last_seen_at, i.started_at, i.severity
 	`, incidentSourceOffline)
 	if err != nil {
-		slog.Error("offline monitor failed to resolve incidents", "error", err)
-		return
+		return err
 	}
 
 	type resolved struct {
@@ -141,20 +178,19 @@ func resolveOfflineIncidents(ctx context.Context, pool *pgxpool.Pool) {
 		return r, err
 	})
 	if err != nil {
-		slog.Error("offline monitor failed to read resolved incidents", "error", err)
-		return
+		return err
 	}
 
 	for _, r := range done {
 		downtime := time.Since(r.StartedAt).Round(time.Second)
 		message := fmt.Sprintf("%s is sending heartbeats again (incident open for %s).", r.Server.Name, downtime)
 
-		_ = incidents.WriteTimelinePool(ctx, pool, r.IncidentID, nil, "RESOLVED",
-			"Server is back online. Resolved automatically by the server monitor.")
-		realtime.PublishIncidentUpdated(r.IncidentID, r.Server.ID)
-		slog.Info("server offline incident resolved", "server_id", r.Server.ID, "name", r.Server.Name, "incident_id", r.IncidentID)
+		if err := incidents.WriteTimelineTx(ctx, tx, r.IncidentID, nil, "RESOLVED",
+			"Server is back online. Resolved automatically by the server monitor."); err != nil {
+			return err
+		}
 
-		notifications.EnqueueServerNotification(ctx, pool, notifications.ServerEventParams{
+		if err := notifications.QueueServerNotification(ctx, tx, notifications.ServerEventParams{
 			EventType:  "server.online",
 			ServerID:   r.Server.ID,
 			ServerName: r.Server.Name,
@@ -163,6 +199,15 @@ func resolveOfflineIncidents(ctx context.Context, pool *pgxpool.Pool) {
 			Title:      fmt.Sprintf("Server back online: %s", r.Server.Name),
 			Message:    message,
 			LastSeenAt: r.Server.LastSeen,
-		})
+		}); err != nil {
+			return err
+		}
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	for _, r := range done {
+		realtime.PublishIncidentUpdated(r.IncidentID, r.Server.ID)
+	}
+	return nil
 }

@@ -44,6 +44,7 @@ export const SecurityCenterPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'sessions' | 'events' | 'sso'>('sessions');
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const fetchSecurityData = async () => {
     try {
@@ -70,18 +71,20 @@ export const SecurityCenterPage: React.FC = () => {
   const [sessionToRevoke, setSessionToRevoke] = useState<string | null>(null);
 
   const handleRevokeSession = (id: string) => {
+    setRevokeError(null);
     setSessionToRevoke(id);
   };
 
   const confirmRevokeSession = async () => {
-    if (!sessionToRevoke) return;
+    if (!sessionToRevoke || revokingId) return;
+    setRevokeError(null);
     try {
       setRevokingId(sessionToRevoke);
       await api.post(`/security/sessions/${sessionToRevoke}/revoke`);
       setSessionToRevoke(null);
       fetchSecurityData();
     } catch (err: any) {
-      alert('Failed to revoke session: ' + err.message);
+      setRevokeError(err.message || 'Failed to revoke session.');
     } finally {
       setRevokingId(null);
     }
@@ -305,7 +308,7 @@ export const SecurityCenterPage: React.FC = () => {
       <ConfirmDialog
         isOpen={!!sessionToRevoke}
         title="Revoke User Session?"
-        message="Are you sure you want to terminate this authenticated session? The user will be signed out immediately."
+        message={revokeError ?? 'Revoking this session prevents refresh. An existing access token remains valid until it expires.'}
         confirmText="Revoke Session"
         confirmVariant="critical"
         onConfirm={confirmRevokeSession}

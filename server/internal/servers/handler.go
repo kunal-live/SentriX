@@ -143,7 +143,11 @@ func HandleDeleteServer(pool *pgxpool.Pool) http.HandlerFunc {
 
 		// Revoke the agent so it can no longer submit telemetry
 		if agentID != nil {
-			_, _ = tx.Exec(ctx, "UPDATE agents SET status = 'REVOKED' WHERE id = $1", *agentID)
+			if _, err := tx.Exec(ctx, "UPDATE agents SET status = 'REVOKED', revoked_at = NOW() WHERE id = $1 AND status <> 'REVOKED'", *agentID); err != nil {
+				slog.Error("failed to revoke deleted server agent", "server_id", serverID, "error", err)
+				http.Error(w, "failed to revoke the server agent", http.StatusInternalServerError)
+				return
+			}
 		}
 
 		if err := tx.Commit(ctx); err != nil {

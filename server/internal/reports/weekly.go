@@ -295,15 +295,15 @@ func renderText(r *WeeklyReport) string {
 	return b.String()
 }
 
-func send(ctx context.Context, pool *pgxpool.Pool, rep *WeeklyReport) {
-	notifications.EnqueueEvent(ctx, pool, "digest.weekly", "", "INFO", map[string]any{
+func digestPayload(rep *WeeklyReport) map[string]any {
+	return map[string]any{
 		"source_type":  "digest",
 		"title":        "SentriX weekly health digest",
 		"message":      rep.Text,
 		"period_start": rep.PeriodStart.UTC().Format(time.RFC3339),
 		"period_end":   rep.PeriodEnd.UTC().Format(time.RFC3339),
 		"report":       rep,
-	})
+	}
 }
 
 // GET /api/v1/reports/weekly — the last 7 days, for preview.
@@ -336,7 +336,10 @@ func HandleSendWeeklyReport(pool *pgxpool.Pool) http.HandlerFunc {
 			api.RespondError(w, r, http.StatusInternalServerError, "REPORT_FAILED", "could not build the weekly report")
 			return
 		}
-		send(r.Context(), pool, rep)
+		if _, err := notifications.QueueEvent(r.Context(), pool, "digest.weekly", "", "INFO", digestPayload(rep)); err != nil {
+			http.Error(w, "failed to queue weekly digest", http.StatusInternalServerError)
+			return
+		}
 		api.RespondJSON(w, http.StatusOK, map[string]any{"status": "queued", "channels": channels})
 	}
 }
@@ -394,17 +397,36 @@ func maybeSend(ctx context.Context, pool *pgxpool.Pool, loc *time.Location) {
 		return
 	}
 
-	// Claim the week first so restarts or replicas never double-send.
-	tag, err := pool.Exec(ctx, `INSERT INTO digest_runs (period_start) VALUES ($1) ON CONFLICT DO NOTHING`, start.Format("2006-01-02"))
-	if err != nil || tag.RowsAffected() == 0 {
+	var queued bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM digest_runs WHERE period_start = $1)`, start.Format("2006-01-02")).Scan(&queued); err != nil || queued {
 		return
 	}
 	rep, err := Build(ctx, pool, start, end)
 	if err != nil {
 		slog.Error("weekly digest failed", "error", err)
-		_, _ = pool.Exec(ctx, `DELETE FROM digest_runs WHERE period_start = $1`, start.Format("2006-01-02"))
 		return
 	}
-	send(ctx, pool, rep)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		slog.Error("weekly digest transaction failed", "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `INSERT INTO digest_runs (period_start) VALUES ($1) ON CONFLICT DO NOTHING`, start.Format("2006-01-02"))
+	if err != nil || tag.RowsAffected() == 0 {
+		return
+	}
+	count, err := notifications.QueueEvent(ctx, tx, "digest.weekly", "", "INFO", digestPayload(rep))
+	if err != nil {
+		slog.Error("weekly digest enqueue failed", "error", err)
+		return
+	}
+	if count == 0 {
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		slog.Error("weekly digest commit failed", "error", err)
+		return
+	}
 	slog.Info("weekly digest queued", "period_start", start.Format("2006-01-02"))
 }

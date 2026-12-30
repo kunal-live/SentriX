@@ -6,15 +6,15 @@ import {
   useState,
 } from 'react';
 import { Navigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 
 import {
   apiFetch,
   clearTokens,
+  endSession,
   getAccessToken,
-  getRefreshToken,
-  publicFetch,
   refreshSession,
-  setTokens,
+  startSession,
 } from '../lib/api';
 
 export interface AuthUser {
@@ -40,59 +40,55 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     async function loadMe() {
       if (!getAccessToken()) {
         const restored = await refreshSession();
         if (!restored) {
-          setLoading(false);
+          if (active) setLoading(false);
           return;
         }
       }
+      if (!active) return;
 
       try {
         const me = await apiFetch<AuthUser>('/auth/me');
-        setUser(me);
+        if (active) setUser(me);
       } catch {
-        clearTokens();
-        setUser(null);
+        if (active) {
+          clearTokens();
+          setUser(null);
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
 
     loadMe();
+    return () => { active = false; };
   }, []);
 
   async function login(email: string, password: string, totpCode?: string) {
-    const response = await publicFetch<LoginResponse>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        email,
-        password,
-        ...(totpCode ? { totp_code: totpCode } : {}),
-      }),
+    const response = await startSession<LoginResponse>({
+      email,
+      password,
+      ...(totpCode ? { totp_code: totpCode } : {}),
     });
 
-    setTokens(response.access_token);
+    queryClient.clear();
     setUser(response.user);
   }
 
   async function logout() {
-    try {
-      await publicFetch('/auth/logout', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-    } catch {
-      // Ignore logout errors.
-    } finally {
-      clearTokens();
-      setUser(null);
-    }
+    const logout = endSession();
+    queryClient.clear();
+    setUser(null);
+    await logout.catch(() => undefined);
   }
 
   return (

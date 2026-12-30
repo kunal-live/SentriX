@@ -9,12 +9,14 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -132,16 +134,17 @@ func HandleTOTPSetup(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "failed to generate secret", http.StatusInternalServerError)
 			return
 		}
-		tag, err := pool.Exec(r.Context(), `
-			UPDATE users SET totp_secret = $2, updated_at = NOW()
+		err = pool.QueryRow(r.Context(), `
+			UPDATE users SET totp_secret = COALESCE(NULLIF(totp_secret, ''), $2), updated_at = NOW()
 			WHERE id = $1 AND totp_enabled = false
-		`, user.ID, secret)
-		if err != nil {
-			http.Error(w, "database error", http.StatusInternalServerError)
+			RETURNING totp_secret
+		`, user.ID, secret).Scan(&secret)
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "two-factor login is already enabled; disable it first", http.StatusConflict)
 			return
 		}
-		if tag.RowsAffected() == 0 {
-			http.Error(w, "two-factor login is already enabled; disable it first", http.StatusConflict)
+		if err != nil {
+			http.Error(w, "database error", http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -191,11 +194,16 @@ func HandleTOTPEnable(pool *pgxpool.Pool) http.HandlerFunc {
 			http.Error(w, "that code is not valid; check the time on your phone and try the next code", http.StatusBadRequest)
 			return
 		}
-		_, err = pool.Exec(r.Context(), `
-			UPDATE users SET totp_enabled = true, totp_last_step = $2, updated_at = NOW() WHERE id = $1
-		`, user.ID, step)
+		tag, err := pool.Exec(r.Context(), `
+			UPDATE users SET totp_enabled = true, totp_last_step = $2, updated_at = NOW()
+			WHERE id = $1 AND NOT totp_enabled AND totp_secret = $3 AND totp_last_step < $2
+		`, user.ID, step, *secret)
 		if err != nil {
 			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			http.Error(w, "two-factor setup changed; refresh and try again", http.StatusConflict)
 			return
 		}
 		WriteAudit(r.Context(), pool, &user.ID, "auth.2fa_enabled", "user", user.ID, ClientIP(r), map[string]any{"email": user.Email})
@@ -236,15 +244,20 @@ func HandleTOTPDisable(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 		step, ok := VerifyTOTP(*secret, req.Code, lastStep, time.Now())
-		if !ok || !consumeTOTPStep(r.Context(), pool, user.ID, step) {
+		if !ok {
 			http.Error(w, "two-factor code is not valid", http.StatusUnauthorized)
 			return
 		}
-		_, err = pool.Exec(r.Context(), `
-			UPDATE users SET totp_enabled = false, totp_secret = NULL, updated_at = NOW() WHERE id = $1
-		`, user.ID)
+		tag, err := pool.Exec(r.Context(), `
+			UPDATE users SET totp_enabled = false, totp_secret = NULL, totp_last_step = $2, updated_at = NOW()
+			WHERE id = $1 AND totp_enabled AND totp_last_step < $2 AND totp_secret = $3 AND password_hash = $4
+		`, user.ID, step, *secret, hash)
 		if err != nil {
 			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			http.Error(w, "two-factor settings changed; refresh and try again", http.StatusConflict)
 			return
 		}
 		WriteAudit(r.Context(), pool, &user.ID, "auth.2fa_disabled", "user", user.ID, ClientIP(r), map[string]any{"email": user.Email})

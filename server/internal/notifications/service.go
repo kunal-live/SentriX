@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -56,13 +57,12 @@ type ServerEventParams struct {
 	LastSeenAt time.Time
 }
 
-// EnqueueServerNotification queues a server heartbeat event for every enabled
-// notification channel.
-func EnqueueServerNotification(
+// QueueServerNotification queues a heartbeat event in the caller's transaction.
+func QueueServerNotification(
 	ctx context.Context,
-	pool *pgxpool.Pool,
+	db jobWriter,
 	params ServerEventParams,
-) {
+) error {
 	payload := map[string]any{
 		"event_type":   params.EventType,
 		"source_type":  "server",
@@ -76,7 +76,8 @@ func EnqueueServerNotification(
 		"timestamp":    time.Now().UTC().Format(time.RFC3339),
 	}
 
-	enqueue(ctx, pool, params.EventType, nil, params.ServerID, params.Severity, payload)
+	_, err := insertJobs(ctx, db, params.EventType, nil, params.ServerID, params.Severity, payload)
+	return err
 }
 
 // EnqueueEvent queues any other event (disk forecast, website monitor, weekly
@@ -90,12 +91,25 @@ func EnqueueEvent(
 	severity string,
 	payload map[string]any,
 ) {
+	if _, err := QueueEvent(ctx, pool, eventType, serverID, severity, payload); err != nil {
+		slog.Error("failed to enqueue notification", "event_type", eventType, "error", err)
+	}
+}
+
+type jobWriter interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+// QueueEvent can join the transaction that changes the source state.
+func QueueEvent(
+	ctx context.Context, db jobWriter, eventType, serverID, severity string, payload map[string]any,
+) (int64, error) {
 	payload["event_type"] = eventType
 	payload["severity"] = severity
 	if _, ok := payload["timestamp"]; !ok {
 		payload["timestamp"] = time.Now().UTC().Format(time.RFC3339)
 	}
-	enqueue(ctx, pool, eventType, nil, serverID, severity, payload)
+	return insertJobs(ctx, db, eventType, nil, serverID, severity, payload)
 }
 
 func serverName(ctx context.Context, pool *pgxpool.Pool, serverID string) string {
@@ -106,8 +120,6 @@ func serverName(ctx context.Context, pool *pgxpool.Pool, serverID string) string
 	return name
 }
 
-// enqueue inserts one notification job per enabled channel. Channel IDs are read
-// fully before inserting, so no result set is held open across the inserts.
 func enqueue(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -117,30 +129,20 @@ func enqueue(
 	severity string,
 	payload map[string]any,
 ) {
+	count, err := insertJobs(ctx, pool, eventType, ruleID, serverID, severity, payload)
+	if err != nil {
+		slog.Error("failed to enqueue notification jobs", "event_type", eventType, "error", err)
+		return
+	}
+	if count > 0 {
+		slog.Info("notification jobs enqueued", "event_type", eventType, "server_id", serverID, "channels", count)
+	}
+}
+
+func insertJobs(ctx context.Context, db jobWriter, eventType string, ruleID *string, serverID, severity string, payload map[string]any) (int64, error) {
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
-		slog.Error("failed to marshal notification payload", "event_type", eventType, "error", err)
-		return
-	}
-
-	rows, err := pool.Query(ctx, `SELECT id FROM notification_channels WHERE enabled = true`)
-	if err != nil {
-		slog.Error("failed to load notification channels", "event_type", eventType, "error", err)
-		return
-	}
-	var channelIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			slog.Error("failed to scan notification channel", "error", err)
-			continue
-		}
-		channelIDs = append(channelIDs, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		slog.Error("failed to read notification channels", "event_type", eventType, "error", err)
-		return
+		return 0, err
 	}
 
 	// Events that aren't about one server (website monitors, the weekly
@@ -150,25 +152,9 @@ func enqueue(
 		serverRef = serverID
 	}
 
-	count := 0
-	for _, channelID := range channelIDs {
-		_, err := pool.Exec(ctx, `
-			INSERT INTO notification_jobs (
-				channel_id, event_type, alert_rule_id, server_id, severity, payload
-			) VALUES ($1, $2, $3, $4, $5, $6)
-		`, channelID, eventType, ruleID, serverRef, severity, payloadJSON)
-		if err != nil {
-			slog.Error("failed to enqueue notification job", "event_type", eventType, "error", err)
-			continue
-		}
-		count++
-	}
-
-	if count > 0 {
-		slog.Info("notification jobs enqueued",
-			"event_type", eventType,
-			"server_id", serverID,
-			"channels", count,
-		)
-	}
+	tag, err := db.Exec(ctx, `
+		INSERT INTO notification_jobs (channel_id, event_type, alert_rule_id, server_id, severity, payload)
+		SELECT id, $1, $2, $3, $4, $5 FROM notification_channels WHERE enabled
+	`, eventType, ruleID, serverRef, severity, payloadJSON)
+	return tag.RowsAffected(), err
 }
