@@ -1,0 +1,71 @@
+name: sentrix-public
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SENTRIX_DOMAIN: ${SENTRIX_DOMAIN:?Set the public SentriX hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ../caddy/Caddyfile.public:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        ipv4_address: ${SENTRIX_PROXY_IP:-172.30.87.2}
+    depends_on:
+      - server
+
+  server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://sentrix:${POSTGRES_PASSWORD:?Set a random hex PostgreSQL password}@db:5432/sentrix?sslmode=disable
+      SENTRIX_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?Set a random JWT secret}
+      SENTRIX_ADMIN_EMAIL: ${SENTRIX_ADMIN_EMAIL:?Set the first administrator email}
+      SENTRIX_ADMIN_PASSWORD: ${SENTRIX_ADMIN_PASSWORD:?Set the first administrator password}
+      WEB_ORIGIN: https://${SENTRIX_DOMAIN:?Set the public SentriX hostname}
+      SENTRIX_PUBLIC_URL: https://${SENTRIX_DOMAIN:?Set the public SentriX hostname}
+      SENTRIX_TRUSTED_PROXIES: ${SENTRIX_PROXY_IP:-172.30.87.2}
+    networks:
+      - edge
+      - storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: timescale/timescaledb:latest-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sentrix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random hex PostgreSQL password}
+      POSTGRES_DB: sentrix
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentrix -d sentrix"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - sentrix_data:/var/lib/postgresql/data
+    networks:
+      - storage
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${SENTRIX_EDGE_SUBNET:-172.30.87.0/24}
+  storage:
+    internal: true
+
+volumes:
+  sentrix_data:
+  caddy_data:
+  caddy_config:

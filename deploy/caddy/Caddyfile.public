@@ -1,0 +1,7 @@
+{$SENTRIX_DOMAIN} {
+    @internal path /metrics /self-metrics /health/*
+    respond @internal 404
+
+    encode zstd gzip
+    reverse_proxy server:8080
+}
