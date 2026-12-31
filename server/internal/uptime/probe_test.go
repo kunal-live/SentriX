@@ -50,3 +50,15 @@ func TestProbeRejectsUntrustedCert(t *testing.T) {
 		t.Fatalf("self-signed cert should fail: %+v", r)
 	}
 }
+
+func TestProbePublicBlocksLoopback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("public probe reached a loopback HTTP server")
+	}))
+	defer srv.Close()
+
+	result := ProbePublic(context.Background(), srv.URL, 5*time.Second, 0)
+	if result.OK || !strings.Contains(result.Error, "destination blocked") {
+		t.Fatalf("expected loopback to be blocked: %+v", result)
+	}
+}

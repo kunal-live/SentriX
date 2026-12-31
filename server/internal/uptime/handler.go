@@ -168,7 +168,7 @@ func (in *monitorInput) validate(creating bool) error {
 }
 
 // POST /api/v1/uptime/monitors
-func HandleCreateMonitor(pool *pgxpool.Pool) http.HandlerFunc {
+func HandleCreateMonitor(pool *pgxpool.Pool, probe ProbeFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in monitorInput
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
@@ -213,7 +213,7 @@ func HandleCreateMonitor(pool *pgxpool.Pool) http.HandlerFunc {
 
 		// First check right away so the page isn't empty.
 		if m, err := loadMonitor(r.Context(), pool, id); err == nil {
-			if _, err := RunOne(r.Context(), pool, m); err != nil && !errors.Is(err, errProbeSuperseded) {
+			if _, err := runOne(r.Context(), pool, m, probe); err != nil && !errors.Is(err, errProbeSuperseded) {
 				slog.Error("failed to apply initial uptime probe", "monitor", m.Name, "error", err)
 			}
 		}
@@ -287,14 +287,14 @@ func HandleDeleteMonitor(pool *pgxpool.Pool) http.HandlerFunc {
 }
 
 // POST /api/v1/uptime/monitors/{monitorID}/check — run a check now.
-func HandleCheckNow(pool *pgxpool.Pool) http.HandlerFunc {
+func HandleCheckNow(pool *pgxpool.Pool, probe ProbeFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		m, err := loadMonitor(r.Context(), pool, chi.URLParam(r, "monitorID"))
 		if err != nil {
 			api.RespondError(w, r, http.StatusNotFound, "NOT_FOUND", "monitor not found")
 			return
 		}
-		res, err := RunOne(r.Context(), pool, m)
+		res, err := runOne(r.Context(), pool, m, probe)
 		if errors.Is(err, errProbeSuperseded) {
 			api.RespondError(w, r, http.StatusConflict, "PROBE_SUPERSEDED", "Monitor changed during this check. Refresh the monitor and try again.")
 			return

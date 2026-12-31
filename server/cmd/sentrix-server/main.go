@@ -355,10 +355,10 @@ func main() {
 
 					r.Post("/silences", alerts.HandleCreateSilence(pool))
 
-					r.Post("/uptime/monitors", uptime.HandleCreateMonitor(pool))
+					r.Post("/uptime/monitors", uptime.HandleCreateMonitor(pool, uptime.ProbePublic))
 					r.Patch("/uptime/monitors/{monitorID}", uptime.HandleUpdateMonitor(pool))
 					r.Delete("/uptime/monitors/{monitorID}", uptime.HandleDeleteMonitor(pool))
-					r.Post("/uptime/monitors/{monitorID}/check", uptime.HandleCheckNow(pool))
+					r.Post("/uptime/monitors/{monitorID}/check", uptime.HandleCheckNow(pool, uptime.ProbePublic))
 					r.Delete("/silences/{silenceID}", alerts.HandleDeleteSilence(pool))
 					r.Get("/audit-logs", auth.HandleGetAuditLogs(pool))
 

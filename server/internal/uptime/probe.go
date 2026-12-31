@@ -26,6 +26,8 @@ type ProbeResult struct {
 	CertIssuer string
 }
 
+type ProbeFunc func(context.Context, string, time.Duration, int) ProbeResult
+
 // ValidateURL accepts only absolute http(s) URLs with a host.
 func ValidateURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -41,13 +43,14 @@ func ValidateURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// Probe sends one GET request. Certificates are verified, so an expired or
-// self-signed certificate counts as down.
+// Probe sends a GET with standard transport settings, including support for
+// local test fixtures. Use ProbePublic for user-configured monitors.
 func Probe(ctx context.Context, rawURL string, timeout time.Duration, expectedStatus int) ProbeResult {
 	return probe(ctx, rawURL, timeout, expectedStatus, &http.Transport{Proxy: http.ProxyFromEnvironment})
 }
 
-func probePublic(ctx context.Context, rawURL string, timeout time.Duration, expectedStatus int) ProbeResult {
+// ProbePublic restricts every connection to a public destination.
+func ProbePublic(ctx context.Context, rawURL string, timeout time.Duration, expectedStatus int) ProbeResult {
 	return probe(ctx, rawURL, timeout, expectedStatus, &http.Transport{DialContext: security.DialPublic})
 }
 

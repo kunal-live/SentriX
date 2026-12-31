@@ -92,10 +92,11 @@ func setup(t *testing.T) *env {
 		r.Post("/auth/2fa/disable", auth.HandleTOTPDisable(pool))
 		r.Get("/forecast/disk", forecast.HandleDiskForecast(pool))
 		r.Get("/uptime/monitors", uptime.HandleListMonitors(pool))
-		r.Post("/uptime/monitors", uptime.HandleCreateMonitor(pool))
+		// The uptime fixture is a local HTTP server. Production uses ProbePublic.
+		r.Post("/uptime/monitors", uptime.HandleCreateMonitor(pool, uptime.Probe))
 		r.Patch("/uptime/monitors/{monitorID}", uptime.HandleUpdateMonitor(pool))
 		r.Delete("/uptime/monitors/{monitorID}", uptime.HandleDeleteMonitor(pool))
-		r.Post("/uptime/monitors/{monitorID}/check", uptime.HandleCheckNow(pool))
+		r.Post("/uptime/monitors/{monitorID}/check", uptime.HandleCheckNow(pool, uptime.Probe))
 		r.Get("/reports/weekly", reports.HandleWeeklyReport(pool))
 		r.Post("/reports/weekly/send", reports.HandleSendWeeklyReport(pool))
 		r.Get("/servers/{serverID}/services", checks.HandleServerServices(pool))
@@ -223,7 +224,9 @@ func TestFeatures(t *testing.T) {
 		}
 
 		failing.Store(false)
-		e.call(t, "POST", "/uptime/monitors/"+id+"/check", nil, true)
+		if code, body := e.call(t, "POST", "/uptime/monitors/"+id+"/check", nil, true); code != 200 || body["ok"] != true {
+			t.Fatalf("recovery check: %d %v", code, body)
+		}
 		if j := e.jobs(t, "monitor.up"); j != 1 {
 			t.Fatalf("want 1 monitor.up job, got %d", j)
 		}

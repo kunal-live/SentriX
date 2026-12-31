@@ -77,7 +77,7 @@ func runDue(ctx context.Context, pool *pgxpool.Pool) {
 		go func(m monitorRow) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if _, err := RunOne(ctx, pool, m); err != nil && !errors.Is(err, errProbeSuperseded) {
+			if _, err := runOne(ctx, pool, m, ProbePublic); err != nil && !errors.Is(err, errProbeSuperseded) {
 				slog.Error("uptime runner failed to apply probe", "monitor", m.Name, "error", err)
 			}
 		}(m)
@@ -105,10 +105,10 @@ func loadMonitor(ctx context.Context, pool *pgxpool.Pool, id string) (monitorRow
 	return pgx.CollectExactlyOneRow(rows, scanMonitor)
 }
 
-// RunOne probes a monitor, stores the result, moves its UP/DOWN state and
+// runOne probes a monitor, stores the result, moves its UP/DOWN state and
 // sends notifications on state changes and certificate expiry.
-func RunOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow) (ProbeResult, error) {
-	res := probePublic(ctx, m.URL, time.Duration(m.TimeoutSeconds)*time.Second, m.ExpectedStatus)
+func runOne(ctx context.Context, pool *pgxpool.Pool, m monitorRow, probe ProbeFunc) (ProbeResult, error) {
+	res := probe(ctx, m.URL, time.Duration(m.TimeoutSeconds)*time.Second, m.ExpectedStatus)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
